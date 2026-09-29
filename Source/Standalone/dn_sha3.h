@@ -800,7 +800,7 @@ DN_TestCore DN_SHA3_TestSuite(DN_Arena *arena)
 
 void DN_SHA3_TestSuiteThenOutput(DN_Str8FromTestCoreFlags flags)
 {
-  DN_Arena    arena  = DN_ArenaFromHeap(DN_Megabytes(1), DN_Kilobytes(64), DN_MemFlags_Nil, DN_OS_HeapInitDefault());
+  DN_Arena    arena  = DN_ArenaFromHeap(DN_Megabytes(1), DN_Kilobytes(64), DN_MemFlags_Nil, DN_OS_HeapInitDefault(), "DN SHA3 Tests");
   DN_TestCore test   = DN_SHA3_TestSuite(&arena);
   DN_Str8     output = DN_Str8FromTestCore(&test, &arena, flags);
   printf("%.*s", DN_Str8PrintFmt(output));
