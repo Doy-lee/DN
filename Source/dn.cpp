@@ -8645,9 +8645,9 @@ DN_API bool DN_RectContainsRect(DN_Rect a, DN_Rect b)
 
 DN_API DN_Rect DN_RectExpand(DN_Rect a, DN_F32 amount)
 {
-  DN_Rect result = a;
-  result.pos -= amount;
-  result.size += (amount * 2.f);
+  DN_Rect result  = a;
+  result.pos     -= amount;
+  result.size    += (amount * 2.f);
   return result;
 }
 
