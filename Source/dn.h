@@ -113,15 +113,6 @@
 //     translation unit and will automatically disable the in-built replacement header in which case
 //     this does not need to be defined.
 
-//   Freestanding
-//     TODO: This is not really supported or dealt with properly. Re-review it
-//     The base layer can be used without an OS implementation by defining DN_FREESTANDING like:
-//
-//       #define DN_FREESTANDING
-//
-//     This means functionality that relies on the OS like printing, memory allocation, stack traces
-//     and so forth are disabled.
-
 //   ASAN Arena Poisoning
 //     When compiled with address sanitizer (.e.g -fsanitize=address) you can optionally enable
 //     memory region poisoning on the inbuilt arena's to catch in certain scenarios, use-after-free
@@ -300,14 +291,14 @@
   #define DN_GCC_WARNING_POP
 #endif
 
-// NOTE: Host OS identification
+// NOTE: Host OS identification (the OS we're running on)
 #if defined(_WIN32)
   #define DN_OS_WIN32
 #elif defined(__gnu_linux__) || defined(__linux__)
   #define DN_OS_UNIX
 #endif
 
-// NOTE: Platform identification
+// NOTE: Platform identification (the OS we're targeting)
 #if !defined(DN_PLATFORM_EMSCRIPTEN) && \
     !defined(DN_PLATFORM_POSIX) &&      \
     !defined(DN_PLATFORM_ARM64) &&      \
@@ -512,7 +503,7 @@
 #define DN_AssertAlwaysCallSiteF(expr, call_site, fmt, ...)                                                                                                   \
   do {                                                                                                                                                        \
     if (!(expr)) {                                                                                                                                            \
-      DN_Str8         trace_    = DN_Str8FromStackTraceNowHeap(128 /*limit*/, 3 /*skip*/);                                                                    \
+      DN_Str8         trace_    = DN_OS_Str8FromStackTraceNowHeap(128 /*limit*/, 3 /*skip*/);                                                                    \
       DN_LogTypeParam log_type_ = DN_LogTypeParamFromType(DN_LogType_Error);                                                                                  \
       DN_LogPrintF(log_type_, call_site, DN_LogFlags_Nil, "Assertion triggered [" #expr "]. " fmt "\nTrace:\n%.*s", ## __VA_ARGS__, DN_Str8PrintFmt(trace_)); \
       DN_DebugBreak;                                                                                                                                          \
@@ -537,11 +528,14 @@
 #define DN_Verify(expr)                               DN_VerifyF(expr, 0)
 #define DN_VerifyWarning(expr)                        DN_VerifyWarningF(expr, 0)
 
+// NOTE: Static checks (validate expressions at compile time using pre-processor tricks)
 #define DN_StaticAssert(expr)                                                     \
   DN_GCC_WARNING_PUSH                                                             \
   DN_GCC_WARNING_DISABLE(-Wunused-local-typedefs)                                 \
   typedef char DN_TokenCombine(static_assert_dummy__, __LINE__)[(expr) ? 1 : -1]; \
   DN_GCC_WARNING_POP
+
+#define DN_StaticTypeEq(lhs, rhs) (void)(1 ? lhs : rhs)
 
 #if defined(__aarch64__) || defined(_M_X64) || defined(__x86_64__) || defined(__x86_64)
   #define DN_64_BIT
@@ -735,7 +729,7 @@ typedef DN_I32       DN_B32;
 
   #define DN_CountLeadingZerosU64(value)                           __lzcnt64(value)
   #define DN_CountLeadingZerosU32(value)                           __lzcnt(value)
-  #define DN_CPUGetTsc()                                           __rdtsc()
+  #define DN_CpuTscNow()                                           __rdtsc()
   #define DN_CompilerReadBarrierAndCPUReadFence                    _ReadBarrier();  _mm_lfence()
   #define DN_CompilerWriteBarrierAndCPUWriteFence                  _WriteBarrier(); _mm_sfence()
 #elif defined(DN_COMPILER_GCC) || defined(DN_COMPILER_CLANG)
@@ -760,9 +754,9 @@ typedef DN_I32       DN_B32;
   #define DN_CountLeadingZerosU32(value)                           __builtin_clzl(value)
 
   #if defined(DN_COMPILER_GCC)
-    #define DN_CPUGetTsc() __rdtsc()
+    #define DN_CpuTscNow() __rdtsc()
   #else
-    #define DN_CPUGetTsc() __builtin_readcyclecounter()
+    #define DN_CpuTscNow() __builtin_readcyclecounter()
   #endif
 
   #if defined(DN_PLATFORM_EMSCRIPTEN)
@@ -848,8 +842,8 @@ struct DN_Str16Slice
   DN_USize count;
 };
 
-typedef struct DN_CPURegisters DN_CPURegisters;
-struct DN_CPURegisters
+typedef struct DN_CpuRegisters DN_CpuRegisters;
+struct DN_CpuRegisters
 {
   int eax;
   int ebx;
@@ -857,98 +851,98 @@ struct DN_CPURegisters
   int edx;
 };
 
-union DN_CPUIDResult
+union DN_CpuIDResult
 {
-  DN_CPURegisters reg;
+  DN_CpuRegisters reg;
   int             values[4];
 };
 
-typedef struct DN_CPUIDArgs DN_CPUIDArgs;
-struct DN_CPUIDArgs { int eax; int ecx; };
+typedef struct DN_CpuIDArgs DN_CpuIDArgs;
+struct DN_CpuIDArgs { int eax; int ecx; };
 
-#define DN_CPU_FEAT_XMACRO               \
-  DN_CPU_FEAT_XENTRY(3DNow)              \
-  DN_CPU_FEAT_XENTRY(3DNowExt)           \
-  DN_CPU_FEAT_XENTRY(ABM)                \
-  DN_CPU_FEAT_XENTRY(AES)                \
-  DN_CPU_FEAT_XENTRY(AVX)                \
-  DN_CPU_FEAT_XENTRY(AVX2)               \
-  DN_CPU_FEAT_XENTRY(AVX512F)            \
-  DN_CPU_FEAT_XENTRY(AVX512DQ)           \
-  DN_CPU_FEAT_XENTRY(AVX512IFMA)         \
-  DN_CPU_FEAT_XENTRY(AVX512PF)           \
-  DN_CPU_FEAT_XENTRY(AVX512ER)           \
-  DN_CPU_FEAT_XENTRY(AVX512CD)           \
-  DN_CPU_FEAT_XENTRY(AVX512BW)           \
-  DN_CPU_FEAT_XENTRY(AVX512VL)           \
-  DN_CPU_FEAT_XENTRY(AVX512VBMI)         \
-  DN_CPU_FEAT_XENTRY(AVX512VBMI2)        \
-  DN_CPU_FEAT_XENTRY(AVX512VNNI)         \
-  DN_CPU_FEAT_XENTRY(AVX512BITALG)       \
-  DN_CPU_FEAT_XENTRY(AVX512VPOPCNTDQ)    \
-  DN_CPU_FEAT_XENTRY(AVX5124VNNIW)       \
-  DN_CPU_FEAT_XENTRY(AVX5124FMAPS)       \
-  DN_CPU_FEAT_XENTRY(AVX512VP2INTERSECT) \
-  DN_CPU_FEAT_XENTRY(AVX512FP16)         \
-  DN_CPU_FEAT_XENTRY(CLZERO)             \
-  DN_CPU_FEAT_XENTRY(CMPXCHG8B)          \
-  DN_CPU_FEAT_XENTRY(CMPXCHG16B)         \
-  DN_CPU_FEAT_XENTRY(F16C)               \
-  DN_CPU_FEAT_XENTRY(FMA)                \
-  DN_CPU_FEAT_XENTRY(FMA4)               \
-  DN_CPU_FEAT_XENTRY(FP128)              \
-  DN_CPU_FEAT_XENTRY(FP256)              \
-  DN_CPU_FEAT_XENTRY(FPU)                \
-  DN_CPU_FEAT_XENTRY(MMX)                \
-  DN_CPU_FEAT_XENTRY(MONITOR)            \
-  DN_CPU_FEAT_XENTRY(MOVBE)              \
-  DN_CPU_FEAT_XENTRY(MOVU)               \
-  DN_CPU_FEAT_XENTRY(MmxExt)             \
-  DN_CPU_FEAT_XENTRY(PCLMULQDQ)          \
-  DN_CPU_FEAT_XENTRY(POPCNT)             \
-  DN_CPU_FEAT_XENTRY(RDRAND)             \
-  DN_CPU_FEAT_XENTRY(RDSEED)             \
-  DN_CPU_FEAT_XENTRY(RDTscP)             \
-  DN_CPU_FEAT_XENTRY(SHA)                \
-  DN_CPU_FEAT_XENTRY(SSE)                \
-  DN_CPU_FEAT_XENTRY(SSE2)               \
-  DN_CPU_FEAT_XENTRY(SSE3)               \
-  DN_CPU_FEAT_XENTRY(SSE41)              \
-  DN_CPU_FEAT_XENTRY(SSE42)              \
-  DN_CPU_FEAT_XENTRY(SSE4A)              \
-  DN_CPU_FEAT_XENTRY(SSSE3)              \
-  DN_CPU_FEAT_XENTRY(Tsc)                \
-  DN_CPU_FEAT_XENTRY(TscInvariant)       \
-  DN_CPU_FEAT_XENTRY(VAES)               \
-  DN_CPU_FEAT_XENTRY(VPCMULQDQ)
+#define DN_Cpu_FEAT_XMACRO               \
+  DN_Cpu_FEAT_XENTRY(3DNow)              \
+  DN_Cpu_FEAT_XENTRY(3DNowExt)           \
+  DN_Cpu_FEAT_XENTRY(ABM)                \
+  DN_Cpu_FEAT_XENTRY(AES)                \
+  DN_Cpu_FEAT_XENTRY(AVX)                \
+  DN_Cpu_FEAT_XENTRY(AVX2)               \
+  DN_Cpu_FEAT_XENTRY(AVX512F)            \
+  DN_Cpu_FEAT_XENTRY(AVX512DQ)           \
+  DN_Cpu_FEAT_XENTRY(AVX512IFMA)         \
+  DN_Cpu_FEAT_XENTRY(AVX512PF)           \
+  DN_Cpu_FEAT_XENTRY(AVX512ER)           \
+  DN_Cpu_FEAT_XENTRY(AVX512CD)           \
+  DN_Cpu_FEAT_XENTRY(AVX512BW)           \
+  DN_Cpu_FEAT_XENTRY(AVX512VL)           \
+  DN_Cpu_FEAT_XENTRY(AVX512VBMI)         \
+  DN_Cpu_FEAT_XENTRY(AVX512VBMI2)        \
+  DN_Cpu_FEAT_XENTRY(AVX512VNNI)         \
+  DN_Cpu_FEAT_XENTRY(AVX512BITALG)       \
+  DN_Cpu_FEAT_XENTRY(AVX512VPOPCNTDQ)    \
+  DN_Cpu_FEAT_XENTRY(AVX5124VNNIW)       \
+  DN_Cpu_FEAT_XENTRY(AVX5124FMAPS)       \
+  DN_Cpu_FEAT_XENTRY(AVX512VP2INTERSECT) \
+  DN_Cpu_FEAT_XENTRY(AVX512FP16)         \
+  DN_Cpu_FEAT_XENTRY(CLZERO)             \
+  DN_Cpu_FEAT_XENTRY(CMPXCHG8B)          \
+  DN_Cpu_FEAT_XENTRY(CMPXCHG16B)         \
+  DN_Cpu_FEAT_XENTRY(F16C)               \
+  DN_Cpu_FEAT_XENTRY(FMA)                \
+  DN_Cpu_FEAT_XENTRY(FMA4)               \
+  DN_Cpu_FEAT_XENTRY(FP128)              \
+  DN_Cpu_FEAT_XENTRY(FP256)              \
+  DN_Cpu_FEAT_XENTRY(FPU)                \
+  DN_Cpu_FEAT_XENTRY(MMX)                \
+  DN_Cpu_FEAT_XENTRY(MONITOR)            \
+  DN_Cpu_FEAT_XENTRY(MOVBE)              \
+  DN_Cpu_FEAT_XENTRY(MOVU)               \
+  DN_Cpu_FEAT_XENTRY(MmxExt)             \
+  DN_Cpu_FEAT_XENTRY(PCLMULQDQ)          \
+  DN_Cpu_FEAT_XENTRY(POPCNT)             \
+  DN_Cpu_FEAT_XENTRY(RDRAND)             \
+  DN_Cpu_FEAT_XENTRY(RDSEED)             \
+  DN_Cpu_FEAT_XENTRY(RDTscP)             \
+  DN_Cpu_FEAT_XENTRY(SHA)                \
+  DN_Cpu_FEAT_XENTRY(SSE)                \
+  DN_Cpu_FEAT_XENTRY(SSE2)               \
+  DN_Cpu_FEAT_XENTRY(SSE3)               \
+  DN_Cpu_FEAT_XENTRY(SSE41)              \
+  DN_Cpu_FEAT_XENTRY(SSE42)              \
+  DN_Cpu_FEAT_XENTRY(SSE4A)              \
+  DN_Cpu_FEAT_XENTRY(SSSE3)              \
+  DN_Cpu_FEAT_XENTRY(Tsc)                \
+  DN_Cpu_FEAT_XENTRY(TscInvariant)       \
+  DN_Cpu_FEAT_XENTRY(VAES)               \
+  DN_Cpu_FEAT_XENTRY(VPCMULQDQ)
 
-typedef enum DN_CPUFeature {
-  #define DN_CPU_FEAT_XENTRY(label) DN_CPUFeature_##label,
-  DN_CPU_FEAT_XMACRO
-  #undef DN_CPU_FEAT_XENTRY
-  DN_CPUFeature_Count,
-} DN_CPUFeature;
+typedef enum DN_CpuFeature {
+  #define DN_Cpu_FEAT_XENTRY(label) DN_CpuFeature_##label,
+  DN_Cpu_FEAT_XMACRO
+  #undef DN_Cpu_FEAT_XENTRY
+  DN_CpuFeature_Count,
+} DN_CpuFeature;
 
-typedef struct DN_CPUFeatureDecl DN_CPUFeatureDecl;
-struct DN_CPUFeatureDecl
+typedef struct DN_CpuFeatureDecl DN_CpuFeatureDecl;
+struct DN_CpuFeatureDecl
 {
-  DN_CPUFeature value;
+  DN_CpuFeature value;
   DN_Str8       label;
 };
 
-typedef struct DN_CPUFeatureQuery DN_CPUFeatureQuery;
-struct DN_CPUFeatureQuery
+typedef struct DN_CpuFeatureQuery DN_CpuFeatureQuery;
+struct DN_CpuFeatureQuery
 {
-  DN_CPUFeature feature;
+  DN_CpuFeature feature;
   bool          available;
 };
 
-typedef struct DN_CPUReport DN_CPUReport;
-struct DN_CPUReport
+typedef struct DN_CpuReport DN_CpuReport;
+struct DN_CpuReport
 {
   char   vendor[4 /*bytes*/ * 3 /*EDX, ECX, EBX*/ + 1 /*null*/];
   char   brand[48];
-  DN_U64 features[(DN_CPUFeature_Count / (sizeof(DN_U64) * 8)) + 1];
+  DN_U64 features[(DN_CpuFeature_Count / (sizeof(DN_U64) * 8)) + 1];
 };
 
 typedef struct DN_TicketMutex DN_TicketMutex;
@@ -1287,10 +1281,6 @@ struct DN_MemList
   DN_MemStats  stats;
   DN_Str8      label;
 
-  #if DN_MEM_DEBUGGER
-  DN_USize     mem_debugger_id;
-  #endif
-
   #if DN_ARENA_TEMP_MEM_UAF_GUARD
   DN_U32                 uaf_guard_next_id;
   DN_U32                 uaf_guard_active_id;
@@ -1312,6 +1302,7 @@ typedef enum DN_AllocatorType {
   DN_AllocatorType_MemList,
   DN_AllocatorType_Arena,
   DN_AllocatorType_Pool,
+  DN_AllocatorType_Heap,
 } DN_AllocatorType;
 
 typedef struct DN_Allocator DN_Allocator;
@@ -1349,7 +1340,13 @@ struct DN_Arena
   #endif
 };
 
-DN_USize const DN_ARENA_HEADER_SIZE = DN_AlignUpPowerOfTwo(sizeof(DN_Arena), 64);
+// NOTE: The memory list is stored inside the block header, immediately after the DN_MemBlock. Keeping
+// the DN_MemBlock at the allocation base means freeing the block is trivial (the block pointer is the
+// allocation pointer). The header grows to fit the memory list, and the static assert guarantees the
+// list sits below the used watermark so resetting the list can never scrub it.
+#define             DN_MEM_LIST_OFFSET DN_AlignUpPowerOfTwo(sizeof(DN_MemBlock), alignof(DN_MemList))
+DN_USize const      DN_ARENA_HEADER_SIZE = DN_AlignUpPowerOfTwo(DN_Max(sizeof(DN_Arena), DN_MEM_LIST_OFFSET + sizeof(DN_MemList)), 64);
+DN_StaticAssert(DN_MEM_LIST_OFFSET + sizeof(DN_MemList) <= DN_ARENA_HEADER_SIZE);
 
 #if !defined(DN_POOL_DEFAULT_ALIGN)
   #define DN_POOL_DEFAULT_ALIGN 16
@@ -1462,6 +1459,14 @@ enum DN_Str8IsFlags_
   DN_Str8IsFlags_Uppercase = 1 << 3, // String is all uppercase characters (case-ness is only checked for ASCII, non-ASCII is permitted always)
 };
 
+struct DN_Str8IsResult
+{
+  bool    success;
+  // Set if `flags` was set to hex mode and `success` is true. Set to the slice of the input
+  // `string` without the 0x prefix if it had one.
+  DN_Str8 hex;
+};
+
 typedef struct DN_Str8BSplitResult DN_Str8BSplitResult;
 struct DN_Str8BSplitResult
 {
@@ -1547,6 +1552,24 @@ struct DN_Str8Builder
   DN_Str8Link* tail;        // Last string in the linked list of strings
   DN_USize     string_size; // The size in bytes necessary to construct the current string
   DN_USize     count;       // The number of links in the linked list of strings
+};
+
+struct DN_Str8Path
+{
+  DN_Str8 value;            // Full path that was fed into the function producing this struct
+  DN_Str8 file_name;        // Slice into `value` containing the string proceeding the last path-separator (`/` or `\\`) and includes the file extension
+  DN_Str8 file_name_no_ext; // `file_name` but with `file_ext` truncated from it for convenience
+  DN_Str8 file_ext;         // Slice into `value` containing the string proceeding the last `.` in the string
+
+  // Full directory path, calculated as a slice into `value` containing the string preceeding the
+  // last path-seperator (`/` or `\\`). If the file portion of the string from this calculation does
+  // _not_ have a `.` file extension, it assumes the entire path passed in is a directory. This is
+  // not bullet proof but these APIs producing this struct do not use OS primitives.
+  //
+  // So for example if you have a file called "text_file" and you passed in "C:\folder\text_file" as
+  // the path, `directory` resolves to "C:\folder\text_file" because it can't determine that
+  // "text_file" is a file without asking the OS.
+  DN_Str8 directory;
 };
 
 #if !defined(DN_OsPathSeperator)
@@ -2157,18 +2180,18 @@ struct DN_HTable
   DN_HTableHashFunc*  hash_func;
   DN_HTableKeyEqFunc* key_eq_func;
 
-  DN_HTableFlags flags;
-  DN_Heap        heap;
-  DN_Pool        pool;
+  DN_HTableFlags      flags;
+  DN_Heap*            heap;
+  DN_Pool*            pool;
 
   // NOTE: Metadata for handling genericism (in C that means type-erasure)
-  void**   kvs;
-  DN_USize offset_of_hash;
-  DN_USize size_of_kv;
-  DN_USize offset_of_key;
-  DN_USize size_of_key;
-  DN_USize offset_of_value;
-  DN_USize size_of_value;
+  void**              kvs;
+  DN_USize            offset_of_hash;
+  DN_USize            size_of_kv;
+  DN_USize            offset_of_key;
+  DN_USize            size_of_key;
+  DN_USize            offset_of_value;
+  DN_USize            size_of_value;
 };
 
 typedef struct DN_HTableInitArgs DN_HTableInitArgs;
@@ -2240,16 +2263,23 @@ enum DN_MemDebuggerPtrFlag
   DN_MemDebuggerPtrFlag_LeakPermitted = 1 << 1,
 };
 
+enum DN_MemDebuggerAllocType
+{
+  DN_MemDebuggerAllocType_Reserve,
+  DN_MemDebuggerAllocType_Commit,
+  DN_MemDebuggerAllocType_Count,
+};
+
 typedef struct DN_MemDebuggerPtrData DN_MemDebuggerPtrData;
 struct DN_MemDebuggerPtrData
 {
   DN_CallSite call_site;
-  DN_U16      flags;             // Bit flags from `DN_MemDebuggerPtrFlag`
-  void*       ptr;               // Pointer to the allocation being tracked
-  DN_USize    size;              // Size of the allocation
-  DN_USize    freed_size;        // Store the size of the allocation when it is freed
-  DN_Str8     stack_trace;       // Stack trace at the point of allocation
-  DN_Str8     freed_stack_trace; // Stack trace of where the allocation was freed
+  DN_U16      flags;                                      // Bit flags from `DN_MemDebuggerPtrFlag`
+  void*       ptr;                                        // Pointer to the allocation being tracked
+  DN_USize    bytes[DN_MemDebuggerAllocType_Count];       // Size of the allocation indexed by `DN_MemDebuggerAllocType`
+  DN_USize    freed_bytes[DN_MemDebuggerAllocType_Count]; // Size of the allocation when it was freed, indexed by `DN_MemDebuggerAllocType`
+  DN_Str8     stack_trace;                                // Stack trace at the point of allocation
+  DN_Str8     freed_stack_trace;                          // Stack trace of where the allocation was freed
 };
 
 typedef struct DN_MemDebuggerKV DN_MemDebuggerKV;
@@ -2260,14 +2290,54 @@ struct DN_MemDebuggerKV
   DN_MemDebuggerPtrData value;
 };
 
+typedef struct DN_MemDebuggerMemListAlloc DN_MemDebuggerMemListAlloc;
+struct DN_MemDebuggerMemListAlloc
+{
+  void*       ptr;        // Allocation pointer
+  DN_U64      size;       // Requested size
+  DN_U64      alloc_size; // Bytes consumed in the block (includes alignment padding)
+  DN_U64      position;   // Absolute (0-based) memory list position of the allocation pointer
+  DN_U8       align;      // Requested alignment
+  DN_CallSite call_site;
+};
+
+typedef struct DN_MemDebuggerMemList DN_MemDebuggerMemList;
+struct DN_MemDebuggerMemList
+{
+  DN_MemList*                 mem_list;
+  DN_MemDebuggerMemListAlloc* allocs;       // Append-only, ascending memory list position order
+  DN_USize                    allocs_count;
+  DN_USize                    allocs_max;
+  DN_TicketMutex              alloc_mutex;
+};
+
+typedef struct DN_MemDebuggerMemListKV DN_MemDebuggerMemListKV;
+struct DN_MemDebuggerMemListKV
+{
+  DN_HTableHashType     hash;
+  DN_MemList*           key;
+  DN_MemDebuggerMemList value;
+};
+
 typedef struct DN_MemDebuggerSnapshotPtrData DN_MemDebuggerSnapshotPtrData;
 struct DN_MemDebuggerSnapshotPtrData
 {
   void*       ptr;
-  DN_USize    size;
+  DN_USize    bytes[DN_MemDebuggerAllocType_Count]; // Size of the allocation indexed by `DN_MemDebuggerAllocType`
   DN_U16      flags;
   DN_CallSite call_site;
   DN_Str8     stack_trace;
+};
+
+typedef struct DN_MemDebuggerMemListSnapshot DN_MemDebuggerMemListSnapshot;
+struct DN_MemDebuggerMemListSnapshot
+{
+  DN_MemList                  mem_list;     // Copy of the live memory list
+  DN_U64                      wasted;       // Stranded reserved bytes, captured at snapshot time
+  DN_MemStats*                blocks;       // Live block stats (chain order: tail -> head)
+  DN_USize                    blocks_count;
+  DN_MemDebuggerMemListAlloc* allocs;       // Live allocations, sorted by alloc_size descending
+  DN_USize                    allocs_count;
 };
 
 typedef struct DN_MemDebuggerSnapshot DN_MemDebuggerSnapshot;
@@ -2275,18 +2345,52 @@ struct DN_MemDebuggerSnapshot
 {
   DN_MemDebuggerSnapshotPtrData *data;
   DN_USize                       count;
-  DN_U64                         active_bytes;
+  DN_U64                         active_bytes[DN_MemDebuggerAllocType_Count];
   DN_U64                         freed_count;
-  DN_U64                         freed_bytes;
+  DN_U64                         freed_bytes[DN_MemDebuggerAllocType_Count];
+  DN_MemDebuggerMemListSnapshot* mem_lists; // Snapshot copies of the live memory lists
+  DN_USize                       mem_lists_count;
 };
+
+typedef enum DN_MemDebuggerFlags {
+  DN_MemDebuggerFlags_Nil                  = 0,
+
+  // NOTE: When recording an allocation into the debugger we have the choice of either keeping a
+  // shallow reference to the strings inside the callsite such as `call_site.name` and
+  // `call_site.function`. For 99% of use-cases this is probably what you want because this avoids a
+  // heap allocation because typically, the idea behind these strings is that they are specified in
+  // the .rodata of the binary and hence have program lifetime.
+  //
+  // Filenames and functions are derived from the preprocessor macro __FILE_, __FUNC__ as per
+  // `DN_CallSiteNow`. The callsite name is specified manually by the caller in the
+  // `DN_CallSiteNowNamed` macro and it's heavily encouraged that these are also constant C-strings
+  // so that they get placed into the .rodata section of the binary and thus have program lifetime.
+  //
+  // If you can't guarantee the lifetime of these strings then you want to set this flag so that
+  // the mem-debugger ensures that it holds it own copy of the string by heap allocating a copy.
+  // This incurs a performance penalty ontop of the penalty of having to instrument all the
+  // allocation calls.
+  //
+  // You also definitely want this flag if you dynamically loading and unloading libraries in your
+  // application. Using these macros in dynamically loaded libraries will give the memory debugger
+  // pointers from an .rodata that belong to the dynamic library's address space. Once these
+  // libraries get unloaded then these pointers become garbage memory and point into nothing-ness.
+  DN_MemDebuggerFlags_HeapAllocCallSiteStrings = 1 << 0,
+} DN_MemDebuggerFlags;
 
 typedef struct DN_MemDebugger DN_MemDebugger;
 struct DN_MemDebugger
 {
-  DN_MemDebuggerKV *alloc_table_kvs;
-  DN_HTable         alloc_table;
-  DN_TicketMutex    alloc_table_mutex;
-  DN_U64            alloc_table_bytes_allocated_for_stack_traces;
+  DN_U16                   flags;
+  DN_Heap                  heap;
+  DN_MemDebuggerKV*        alloc_table_kvs;
+  DN_HTable                alloc_table;
+  DN_TicketMutex           alloc_table_mutex;
+  DN_U64                   alloc_table_bytes_allocated_for_stack_traces;
+
+  DN_MemDebuggerMemListKV* mem_list_kvs;
+  DN_HTable                mem_list_table;
+  DN_TicketMutex           mem_list_mutex;
 };
 
 typedef DN_USize DN_InitFlags;
@@ -2296,10 +2400,11 @@ enum DN_InitFlags_
 
   // NOTE: Query the OS for information and enable functionality that requires the OS (like virtual
   // memory APIs, mutexes, secure RNG) as well as per-thread persistent and scratch allocators.
-  DN_InitFlags_OS             = (1 << 0),
-  DN_InitFlags_LogLibFeatures = (1 << 2),
-  DN_InitFlags_LogCPUFeatures = (1 << 3) | DN_InitFlags_OS,
-  DN_InitFlags_LogAllFeatures = DN_InitFlags_LogLibFeatures | DN_InitFlags_LogCPUFeatures,
+  DN_InitFlags_OS                                  = (1 << 0),
+  DN_InitFlags_LogLibFeatures                      = (1 << 2),
+  DN_InitFlags_LogCPUFeatures                      = (1 << 3) | DN_InitFlags_OS,
+  DN_InitFlags_LogAllFeatures                      = DN_InitFlags_LogLibFeatures | DN_InitFlags_LogCPUFeatures,
+  DN_InitFlags_MemDebuggerHeapAllocCallSiteStrings = (1 << 4),
 };
 
 typedef enum DN_BinPackMode {
@@ -2442,8 +2547,13 @@ DN_MSVC_WARNING_POP
     #include <sys/sendfile.h> // sendfile
   #endif
 #endif
+#endif // DN_WITH_OS
 
-extern DN_CPUFeatureDecl g_dn_cpu_feature_decl[DN_CPUFeature_Count];
+// NOTE: DN_OS structures are not compiled out so that any code that might embed these structures
+// and are going across API boundaries that don't use the OS primitives can still compile. Our OS
+// structures are designed to only use inbuilt integral types and hence avoids relying on any data
+// structures from the host OS's includes themselves.
+extern DN_CpuFeatureDecl g_dn_cpu_feature_decl[DN_CpuFeature_Count];
 
 typedef struct DN_OSTimer DN_OSTimer;
 struct DN_OSTimer /// Record time between two time-points using the OS's performance counter.
@@ -2481,6 +2591,27 @@ struct DN_OSPathInfo
   DN_U64            size;
 };
 
+typedef struct DN_OSPathResult DN_OSPathResult;
+struct DN_OSPathResult
+{
+  bool success;
+  DN_Str8 path;
+};
+
+enum DN_OSPathWatchFileAcceptChange
+{
+  DN_OSPathWatchFileAcceptChange_No,
+  DN_OSPathWatchFileAcceptChange_Yes,
+};
+
+typedef struct DN_OSPathWatchFile DN_OSPathWatchFile;
+struct DN_OSPathWatchFile
+{
+  bool          change_accepted;
+  DN_OSPathInfo candidate;
+  DN_OSPathInfo prev;
+};
+
 typedef struct DN_OSDirIterator DN_OSDirIterator;
 struct DN_OSDirIterator
 {
@@ -2489,7 +2620,6 @@ struct DN_OSDirIterator
   char    buffer[512];
 };
 
-// NOTE: R/W Stream API
 typedef struct DN_OSFileRead DN_OSFileRead;
 struct DN_OSFileRead
 {
@@ -2595,18 +2725,19 @@ struct DN_OSConditionVariable
   DN_U64 handle;
 };
 
+typedef struct DN_OSWindow DN_OSWindow;
 struct DN_OSWindow
 {
   DN_UPtr handle;
 };
 
-enum DN_OSWindowShow
+typedef enum DN_OSWindowShow
 {
   DN_OSWindowShow_Nil,
   DN_OSWindowShow_Restore,
   DN_OSWindowShow_Minimise,
   DN_OSWindowShow_Maximise,
-};
+} DN_OSWindowShow;
 
 enum DN_OSWindowMaximise
 {
@@ -2712,7 +2843,7 @@ struct DN_OSLogger
 typedef struct DN_OSCore DN_OSCore;
 struct DN_OSCore
 {
-  DN_CPUReport           cpu_report;
+  DN_CpuReport           cpu_report;
   DN_OSLogger            logger;
 
   // NOTE: OS
@@ -2729,7 +2860,7 @@ struct DN_OSCore
   DN_U64                 mem_allocs_total;
   DN_U64                 mem_allocs_frame;         // Total OS heap allocs since the last 'DN_Core_FrameBegin' was invoked
 
-  DN_MemList             mem;
+  DN_MemList*            mem;
   DN_Arena               arena;
   void*                  platform_context;
 };
@@ -2740,6 +2871,16 @@ struct DN_OSDiskSpace
   bool   success;
   DN_U64 avail;
   DN_U64 size;
+};
+
+typedef struct DN_OSMemoryInfo DN_OSMemoryInfo;
+struct DN_OSMemoryInfo
+{
+  bool   success;
+  DN_U64 total_phys;    // Total usable physical memory (RAM) in bytes
+  DN_U64 avail_phys;    // Physical memory currently available in bytes
+  DN_U64 total_virtual; // Total virtual memory in bytes
+  DN_U64 avail_virtual; // Virtual memory currently available in bytes
 };
 
 typedef enum DN_OSAsyncPriority {
@@ -2785,7 +2926,6 @@ struct DN_OSAsyncTask
   DN_OSAsyncWork work;
   DN_OSSemaphore completion_sem;
 };
-#endif // #if DN_WITH_OS
 
 typedef struct DN_Core DN_Core;
 struct DN_Core
@@ -2801,9 +2941,7 @@ struct DN_Core
   void*            print_func_context;
 
   bool             os_init;
-  #if DN_WITH_OS
   DN_OSCore        os;
-  #endif
 };
 
 // NOTE: Library initialisation
@@ -2826,155 +2964,150 @@ struct DN_Core
 //     For convenience you can opt into some sane defaults for the `DN_TcInitArgs` which customises
 //     how thread-local storage is setup with `DN_TcInitArgsDefault()` which produces a
 //     `DN_TcInitArgs` object you can pass in by value.
-DN_API void                     DN_Init                                                (DN_Core *dn, DN_InitFlags flags, DN_TcInitArgs args);
-DN_API void                     DN_Set                                                 (DN_Core *dn);
-DN_API DN_Core*                 DN_Get                                                 ();
-DN_API void                     DN_BeginFrame                                          ();
+DN_API void                     DN_Init                                                           (DN_Core *dn, DN_InitFlags flags, DN_TcInitArgs args);
+DN_API void                     DN_Set                                                            (DN_Core *dn);
+DN_API DN_Core*                 DN_Get                                                            ();
+DN_API void                     DN_BeginFrame                                                     ();
 
-DN_API bool                     DN_VerifyArgsF                                         (DN_VerifyType type, bool expr, DN_CallSite call_site, DN_Str8 expr_str8, char const *fmt, ...);
-DN_API bool                     DN_VerifyArgs                                          (DN_VerifyType type, bool expr, DN_CallSite call_site, DN_Str8 expr_str8);
+DN_API bool                     DN_VerifyArgsF                                                    (DN_VerifyType type, bool expr, DN_CallSite call_site, DN_Str8 expr_str8, char const *fmt, ...);
+DN_API bool                     DN_VerifyArgs                                                     (DN_VerifyType type, bool expr, DN_CallSite call_site, DN_Str8 expr_str8);
 
-#define                         DN_Sprintf(...)                                        STB_SPRINTF_DECORATE(sprintf)(__VA_ARGS__)
-#define                         DN_Snprintf(...)                                       STB_SPRINTF_DECORATE(snprintf)(__VA_ARGS__)
-#define                         DN_Vsprintf(...)                                       STB_SPRINTF_DECORATE(vsprintf)(__VA_ARGS__)
-#define                         DN_Vsnprintf(...)                                      STB_SPRINTF_DECORATE(vsnprintf)(__VA_ARGS__)
+#define                         DN_Sprintf(...)                                                   STB_SPRINTF_DECORATE(sprintf)(__VA_ARGS__)
+#define                         DN_Snprintf(...)                                                  STB_SPRINTF_DECORATE(snprintf)(__VA_ARGS__)
+#define                         DN_Vsprintf(...)                                                  STB_SPRINTF_DECORATE(vsprintf)(__VA_ARGS__)
+#define                         DN_Vsnprintf(...)                                                 STB_SPRINTF_DECORATE(vsnprintf)(__VA_ARGS__)
 
-DN_API bool                     DN_MemStartsWith                                       (void const *lhs, DN_USize lhs_count, void const *rhs, DN_USize rhs_count);
-DN_API bool                     DN_MemEq                                               (void const *lhs, DN_USize lhs_count, void const *rhs, DN_USize rhs_count);
-DN_API bool                     DN_MemEqUnsafe                                         (void const *lhs, void const *rhs, DN_USize count);
-#if defined(__cplusplus)
-template <typename T> T*        DN_MemCopyObjT                                         (T *dest, T const *src, DN_USize count);
-#define                         DN_MemCopyObj(dest, src, count)                        DN_MemCopyObjT(dest, src, count)
-#else
-#define                         DN_MemCopyObj(dest, src, count)                        DN_Memcpy(dest, src, sizeof(*src) * count)
-#endif
+DN_API bool                     DN_MemStartsWith                                                  (void const *lhs, DN_USize lhs_count, void const *rhs, DN_USize rhs_count);
+DN_API bool                     DN_MemEq                                                          (void const *lhs, DN_USize lhs_count, void const *rhs, DN_USize rhs_count);
+DN_API bool                     DN_MemEqUnsafe                                                    (void const *lhs, void const *rhs, DN_USize count);
 
-DN_API DN_U64                   DN_AtomicSetValue64                                    (DN_U64 volatile *target, DN_U64 value);
-DN_API DN_U32                   DN_AtomicSetValue32                                    (DN_U32 volatile *target, DN_U32 value);
-DN_API DN_USize                 DN_AlignUpPowerOfTwoUSize                              (DN_USize val);
-DN_API DN_U64                   DN_AlignUpPowerOfTwoU64                                (DN_U64 val);
-DN_API DN_U32                   DN_AlignUpPowerOfTwoU32                                (DN_U32 val);
+DN_API DN_U64                   DN_AtomicSetValue64                                               (DN_U64 volatile *target, DN_U64 value);
+DN_API DN_U32                   DN_AtomicSetValue32                                               (DN_U32 volatile *target, DN_U32 value);
+DN_API DN_USize                 DN_AlignUpPowerOfTwoUSize                                         (DN_USize val);
+DN_API DN_U64                   DN_AlignUpPowerOfTwoU64                                           (DN_U64 val);
+DN_API DN_U32                   DN_AlignUpPowerOfTwoU32                                           (DN_U32 val);
 
-DN_API void                     DN_ByteSwapU64Ptr                                      (DN_U8* dest, DN_U64 src);
-#define                         DN_ByteSwap64(val)                                     ( \
-                                                                                        ((((DN_U64)(val) >> 56) & 0xFF) <<  0) | \
-                                                                                        ((((DN_U64)(val) >> 48) & 0xFF) <<  8) | \
-                                                                                        ((((DN_U64)(val) >> 40) & 0xFF) << 16) | \
-                                                                                        ((((DN_U64)(val) >> 32) & 0xFF) << 24) | \
-                                                                                        ((((DN_U64)(val) >> 24) & 0xFF) << 32) | \
-                                                                                        ((((DN_U64)(val) >> 16) & 0xFF) << 40) | \
-                                                                                        ((((DN_U64)(val) >> 8)  & 0xFF) << 48) | \
-                                                                                        ((((DN_U64)(val) >> 0)  & 0xFF) << 56)   \
-                                                                                       )
-#define                         DN_ByteSwap32(val)                                     ( \
-                                                                                        ((((DN_U32)(val) >> 24) & 0xFF) << 0)  | \
-                                                                                        ((((DN_U32)(val) >> 16) & 0xFF) << 8)  | \
-                                                                                        ((((DN_U32)(val) >> 8)  & 0xFF) << 16) | \
-                                                                                        ((((DN_U32)(val) >> 0)  & 0xFF) << 24)   \
-                                                                                       )
-#define                         DN_ByteSwap24(val)                                     ( \
-                                                                                        ((((DN_U32)(val) >> 16) & 0xFF) << 0)  | \
-                                                                                        ((((DN_U32)(val) >> 8)  & 0xFF) << 8)  | \
-                                                                                        ((((DN_U32)(val) >> 0)  & 0xFF) << 16)   \
-                                                                                       )
-#define                         DN_ByteSwap16(val)                                     ( \
-                                                                                        ((((DN_U16)(val) >> 8)  & 0xFF) << 0) | \
-                                                                                        ((((DN_U16)(val) >> 0)  & 0xFF) << 8)   \
-                                                                                       )
+DN_API void                     DN_ByteSwapU64Ptr                                                 (DN_U8* dest, DN_U64 src);
+#define                         DN_ByteSwap64(val)                                                ( \
+                                                                                                   ((((DN_U64)(val) >> 56) & 0xFF) <<  0) | \
+                                                                                                   ((((DN_U64)(val) >> 48) & 0xFF) <<  8) | \
+                                                                                                   ((((DN_U64)(val) >> 40) & 0xFF) << 16) | \
+                                                                                                   ((((DN_U64)(val) >> 32) & 0xFF) << 24) | \
+                                                                                                   ((((DN_U64)(val) >> 24) & 0xFF) << 32) | \
+                                                                                                   ((((DN_U64)(val) >> 16) & 0xFF) << 40) | \
+                                                                                                   ((((DN_U64)(val) >> 8)  & 0xFF) << 48) | \
+                                                                                                   ((((DN_U64)(val) >> 0)  & 0xFF) << 56)   \
+                                                                                                  )
+#define                         DN_ByteSwap32(val)                                                ( \
+                                                                                                   ((((DN_U32)(val) >> 24) & 0xFF) << 0)  | \
+                                                                                                   ((((DN_U32)(val) >> 16) & 0xFF) << 8)  | \
+                                                                                                   ((((DN_U32)(val) >> 8)  & 0xFF) << 16) | \
+                                                                                                   ((((DN_U32)(val) >> 0)  & 0xFF) << 24)   \
+                                                                                                  )
+#define                         DN_ByteSwap24(val)                                                ( \
+                                                                                                   ((((DN_U32)(val) >> 16) & 0xFF) << 0)  | \
+                                                                                                   ((((DN_U32)(val) >> 8)  & 0xFF) << 8)  | \
+                                                                                                   ((((DN_U32)(val) >> 0)  & 0xFF) << 16)   \
+                                                                                                  )
+#define                         DN_ByteSwap16(val)                                                ( \
+                                                                                                   ((((DN_U16)(val) >> 8)  & 0xFF) << 0) | \
+                                                                                                   ((((DN_U16)(val) >> 0)  & 0xFF) << 8)   \
+                                                                                                  )
 #if defined(DN_64_BIT)
-  #define                       DN_ByteSwapUSize(val)                                  DN_ByteSwap64(val)
+  #define                       DN_ByteSwapUSize(val)                                             DN_ByteSwap64(val)
 #else
-  #define                       DN_ByteSwapUSize(val)                                  DN_ByteSwap32(val)
+  #define                       DN_ByteSwapUSize(val)                                             DN_ByteSwap32(val)
 #endif
 
-DN_API DN_CPUIDResult           DN_CPUID                                               (DN_CPUIDArgs args);
-DN_API DN_USize                 DN_CPUHasFeatureArray                                  (DN_CPUReport const *report, DN_CPUFeatureQuery *features, DN_USize features_size);
-DN_API bool                     DN_CPUHasFeature                                       (DN_CPUReport const *report, DN_CPUFeature feature);
-DN_API bool                     DN_CPUHasAllFeatures                                   (DN_CPUReport const *report, DN_CPUFeature const *features, DN_USize features_size);
-DN_API void                     DN_CPUSetFeature                                       (DN_CPUReport *report, DN_CPUFeature feature);
-DN_API DN_CPUReport             DN_CPUGetReport                                        ();
+DN_API DN_CpuIDResult           DN_CpuID                                                          (DN_CpuIDArgs args);
+DN_API DN_USize                 DN_CpuHasFeatureArray                                             (DN_CpuReport const *report, DN_CpuFeatureQuery *features, DN_USize features_size);
+DN_API bool                     DN_CpuHasFeature                                                  (DN_CpuReport const *report, DN_CpuFeature feature);
+DN_API bool                     DN_CpuHasAllFeatures                                              (DN_CpuReport const *report, DN_CpuFeature const *features, DN_USize features_size);
+DN_API void                     DN_CpuSetFeature                                                  (DN_CpuReport *report, DN_CpuFeature feature);
+DN_API DN_CpuReport             DN_CpuGetReport                                                   ();
+DN_API DN_U64                   DN_CpuTscNowFunctionWrapper                                       ();
 
-DN_API void                     DN_TicketMutexBegin                                    (DN_TicketMutex *mutex);
-DN_API void                     DN_TicketMutexEnd                                      (DN_TicketMutex *mutex);
-DN_API DN_UInt                  DN_TicketMutexMakeTicket                               (DN_TicketMutex *mutex);
-DN_API void                     DN_TicketMutexBeginTicket                              (DN_TicketMutex const *mutex, DN_UInt ticket);
-DN_API bool                     DN_TicketMutexCanLock                                  (DN_TicketMutex const *mutex, DN_UInt ticket);
+DN_API void                     DN_TicketMutexBegin                                               (DN_TicketMutex *mutex);
+DN_API void                     DN_TicketMutexEnd                                                 (DN_TicketMutex *mutex);
+DN_API DN_UInt                  DN_TicketMutexMakeTicket                                          (DN_TicketMutex *mutex);
+DN_API void                     DN_TicketMutexBeginTicket                                         (DN_TicketMutex const *mutex, DN_UInt ticket);
+DN_API bool                     DN_TicketMutexCanLock                                             (DN_TicketMutex const *mutex, DN_UInt ticket);
 
-DN_API void                     DN_BitUnsetInplace                                     (DN_USize *flags, DN_USize bitfield);
-DN_API void                     DN_BitSetInplace                                       (DN_USize *flags, DN_USize bitfield);
-DN_API bool                     DN_BitIsSet                                            (DN_USize bits, DN_USize bits_to_set);
-DN_API bool                     DN_BitIsNotSet                                         (DN_USize bits, DN_USize bits_to_check);
-DN_API bool                     DN_BitIsAny                                            (DN_USize bits, DN_USize bits_to_check);
-#define                         DN_BitClearNextLsb(value)                              (value) & ((value) - 1)
+DN_API void                     DN_BitUnsetInplace                                                (DN_USize *flags, DN_USize bitfield);
+DN_API void                     DN_BitSetInplace                                                  (DN_USize *flags, DN_USize bitfield);
+DN_API bool                     DN_BitIsSet                                                       (DN_USize bits, DN_USize bits_to_set);
+DN_API bool                     DN_BitIsNotSet                                                    (DN_USize bits, DN_USize bits_to_check);
+DN_API bool                     DN_BitIsAny                                                       (DN_USize bits, DN_USize bits_to_check);
+#define                         DN_BitClearNextLsb(value)                                         (value) & ((value) - 1)
 
-DN_API DN_I64                   DN_SafeAddI64                                          (DN_I64 a,  DN_I64 b);
-DN_API DN_I64                   DN_SafeMulI64                                          (DN_I64 a,  DN_I64 b);
+DN_API DN_I64                   DN_SafeAddI64                                                     (DN_I64 a,  DN_I64 b);
+DN_API DN_I64                   DN_SafeMulI64                                                     (DN_I64 a,  DN_I64 b);
 
-DN_API DN_U64                   DN_SafeAddU64                                          (DN_U64 a, DN_U64 b);
-DN_API DN_U64                   DN_SafeMulU64                                          (DN_U64 a, DN_U64 b);
+DN_API DN_U64                   DN_SafeAddU64                                                     (DN_U64 a, DN_U64 b);
+DN_API DN_U64                   DN_SafeMulU64                                                     (DN_U64 a, DN_U64 b);
 
-DN_API DN_U64                   DN_SafeSubU64                                          (DN_U64 a, DN_U64 b);
-DN_API DN_U32                   DN_SafeSubU32                                          (DN_U32 a, DN_U32 b);
+DN_API DN_U64                   DN_SafeSubU64                                                     (DN_U64 a, DN_U64 b);
+DN_API DN_U32                   DN_SafeSubU32                                                     (DN_U32 a, DN_U32 b);
 
-DN_API int                      DN_SaturateCastUSizeToInt                              (DN_USize val);
-DN_API DN_I8                    DN_SaturateCastUSizeToI8                               (DN_USize val);
-DN_API DN_I16                   DN_SaturateCastUSizeToI16                              (DN_USize val);
-DN_API DN_I32                   DN_SaturateCastUSizeToI32                              (DN_USize val);
-DN_API DN_I64                   DN_SaturateCastUSizeToI64                              (DN_USize val);
+DN_API int                      DN_SaturateCastUSizeToInt                                         (DN_USize val);
+DN_API DN_I8                    DN_SaturateCastUSizeToI8                                          (DN_USize val);
+DN_API DN_I16                   DN_SaturateCastUSizeToI16                                         (DN_USize val);
+DN_API DN_I32                   DN_SaturateCastUSizeToI32                                         (DN_USize val);
+DN_API DN_I64                   DN_SaturateCastUSizeToI64                                         (DN_USize val);
 
-DN_API int                      DN_SaturateCastU64ToInt                                (DN_U64 val);
-DN_API DN_I8                    DN_SaturateCastU8ToI8                                  (DN_U64 val);
-DN_API DN_I16                   DN_SaturateCastU16ToI16                                (DN_U64 val);
-DN_API DN_I32                   DN_SaturateCastU32ToI32                                (DN_U64 val);
-DN_API DN_I64                   DN_SaturateCastU64ToI64                                (DN_U64 val);
-DN_API DN_UInt                  DN_SaturateCastU64ToUInt                               (DN_U64 val);
-DN_API DN_U8                    DN_SaturateCastU64ToU8                                 (DN_U64 val);
-DN_API DN_U16                   DN_SaturateCastU64ToU16                                (DN_U64 val);
-DN_API DN_U32                   DN_SaturateCastU64ToU32                                (DN_U64 val);
+DN_API int                      DN_SaturateCastU64ToInt                                           (DN_U64 val);
+DN_API DN_I8                    DN_SaturateCastU8ToI8                                             (DN_U64 val);
+DN_API DN_I16                   DN_SaturateCastU16ToI16                                           (DN_U64 val);
+DN_API DN_I32                   DN_SaturateCastU32ToI32                                           (DN_U64 val);
+DN_API DN_I64                   DN_SaturateCastU64ToI64                                           (DN_U64 val);
+DN_API DN_UInt                  DN_SaturateCastU64ToUInt                                          (DN_U64 val);
+DN_API DN_U8                    DN_SaturateCastU64ToU8                                            (DN_U64 val);
+DN_API DN_U16                   DN_SaturateCastU64ToU16                                           (DN_U64 val);
+DN_API DN_U32                   DN_SaturateCastU64ToU32                                           (DN_U64 val);
 
-DN_API DN_U8                    DN_SaturateCastUSizeToU8                               (DN_USize val);
-DN_API DN_U16                   DN_SaturateCastUSizeToU16                              (DN_USize val);
-DN_API DN_U32                   DN_SaturateCastUSizeToU32                              (DN_USize val);
-DN_API DN_U64                   DN_SaturateCastUSizeToU64                              (DN_USize val);
+DN_API DN_U8                    DN_SaturateCastUSizeToU8                                          (DN_USize val);
+DN_API DN_U16                   DN_SaturateCastUSizeToU16                                         (DN_USize val);
+DN_API DN_U32                   DN_SaturateCastUSizeToU32                                         (DN_USize val);
+DN_API DN_U64                   DN_SaturateCastUSizeToU64                                         (DN_USize val);
 
-DN_API int                      DN_SaturateCastISizeToInt                              (DN_ISize val);
-DN_API DN_I8                    DN_SaturateCastISizeToI8                               (DN_ISize val);
-DN_API DN_I16                   DN_SaturateCastISizeToI16                              (DN_ISize val);
-DN_API DN_I32                   DN_SaturateCastISizeToI32                              (DN_ISize val);
-DN_API DN_I64                   DN_SaturateCastISizeToI64                              (DN_ISize val);
+DN_API int                      DN_SaturateCastISizeToInt                                         (DN_ISize val);
+DN_API DN_I8                    DN_SaturateCastISizeToI8                                          (DN_ISize val);
+DN_API DN_I16                   DN_SaturateCastISizeToI16                                         (DN_ISize val);
+DN_API DN_I32                   DN_SaturateCastISizeToI32                                         (DN_ISize val);
+DN_API DN_I64                   DN_SaturateCastISizeToI64                                         (DN_ISize val);
 
-DN_API DN_UInt                  DN_SaturateCastISizeToUInt                             (DN_ISize val);
-DN_API DN_U8                    DN_SaturateCastISizeToU8                               (DN_ISize val);
-DN_API DN_U16                   DN_SaturateCastISizeToU16                              (DN_ISize val);
-DN_API DN_U32                   DN_SaturateCastISizeToU32                              (DN_ISize val);
-DN_API DN_U64                   DN_SaturateCastISizeToU64                              (DN_ISize val);
+DN_API DN_UInt                  DN_SaturateCastISizeToUInt                                        (DN_ISize val);
+DN_API DN_U8                    DN_SaturateCastISizeToU8                                          (DN_ISize val);
+DN_API DN_U16                   DN_SaturateCastISizeToU16                                         (DN_ISize val);
+DN_API DN_U32                   DN_SaturateCastISizeToU32                                         (DN_ISize val);
+DN_API DN_U64                   DN_SaturateCastISizeToU64                                         (DN_ISize val);
 
-DN_API DN_ISize                 DN_SaturateCastI64ToISize                              (DN_I64 val);
-DN_API DN_I8                    DN_SaturateCastI64ToI8                                 (DN_I64 val);
-DN_API DN_I16                   DN_SaturateCastI64ToI16                                (DN_I64 val);
-DN_API DN_I32                   DN_SaturateCastI64ToI32                                (DN_I64 val);
+DN_API DN_ISize                 DN_SaturateCastI64ToISize                                         (DN_I64 val);
+DN_API DN_I8                    DN_SaturateCastI64ToI8                                            (DN_I64 val);
+DN_API DN_I16                   DN_SaturateCastI64ToI16                                           (DN_I64 val);
+DN_API DN_I32                   DN_SaturateCastI64ToI32                                           (DN_I64 val);
 
-DN_API DN_UInt                  DN_SaturateCastI64ToUInt                               (DN_I64 val);
-DN_API DN_USize                 DN_SaturateCastI64ToUSize                              (DN_I64 val);
-DN_API DN_U8                    DN_SaturateCastI64ToU8                                 (DN_I64 val);
-DN_API DN_U16                   DN_SaturateCastI64ToU16                                (DN_I64 val);
-DN_API DN_U32                   DN_SaturateCastI64ToU32                                (DN_I64 val);
-DN_API DN_U64                   DN_SaturateCastI64ToU64                                (DN_I64 val);
+DN_API DN_UInt                  DN_SaturateCastI64ToUInt                                          (DN_I64 val);
+DN_API DN_USize                 DN_SaturateCastI64ToUSize                                         (DN_I64 val);
+DN_API DN_U8                    DN_SaturateCastI64ToU8                                            (DN_I64 val);
+DN_API DN_U16                   DN_SaturateCastI64ToU16                                           (DN_I64 val);
+DN_API DN_U32                   DN_SaturateCastI64ToU32                                           (DN_I64 val);
+DN_API DN_U64                   DN_SaturateCastI64ToU64                                           (DN_I64 val);
 
-DN_API DN_I8                    DN_SaturateCastIntToI8                                 (int val);
-DN_API DN_I16                   DN_SaturateCastIntToI16                                (int val);
-DN_API DN_U8                    DN_SaturateCastIntToU8                                 (int val);
-DN_API DN_U16                   DN_SaturateCastIntToU16                                (int val);
-DN_API DN_U32                   DN_SaturateCastIntToU32                                (int val);
-DN_API DN_U64                   DN_SaturateCastIntToU64                                (int val);
+DN_API DN_I8                    DN_SaturateCastIntToI8                                            (int val);
+DN_API DN_I16                   DN_SaturateCastIntToI16                                           (int val);
+DN_API DN_U8                    DN_SaturateCastIntToU8                                            (int val);
+DN_API DN_U16                   DN_SaturateCastIntToU16                                           (int val);
+DN_API DN_U32                   DN_SaturateCastIntToU32                                           (int val);
+DN_API DN_U64                   DN_SaturateCastIntToU64                                           (int val);
 
-DN_API void                     DN_ASanPoisonMemoryRegion                              (void const volatile *ptr, DN_USize size);
-DN_API void                     DN_ASanUnpoisonMemoryRegion                            (void const volatile *ptr, DN_USize size);
+DN_API void                     DN_ASanPoisonMemoryRegion                                         (void const volatile *ptr, DN_USize size);
+DN_API void                     DN_ASanUnpoisonMemoryRegion                                       (void const volatile *ptr, DN_USize size);
 
-DN_API DN_F32                   DN_EpsilonClampF32                                     (DN_F32 value, DN_F32 target, DN_F32 epsilon);
+DN_API DN_F32                   DN_EpsilonClampF32                                                (DN_F32 value, DN_F32 target, DN_F32 epsilon);
 
-DN_API DN_MemStats              DN_MemStatsSum                                         (DN_MemStats lhs, DN_MemStats rhs);
-DN_API DN_MemStats              DN_MemStatsSumArray                                    (DN_MemStats const *array, DN_USize count);
+DN_API DN_MemStats              DN_MemStatsSum                                                    (DN_MemStats lhs, DN_MemStats rhs);
+DN_API DN_MemStats              DN_MemStatsSumArray                                               (DN_MemStats const *array, DN_USize count);
 
 // NOTE: Heap
 // Overview
@@ -2997,12 +3130,11 @@ DN_API DN_MemStats              DN_MemStatsSumArray                             
 //     address space to reserve for the application from the OS. `commit` is the amount of memory in
 //     pages that the OS will give your application.
 
-#define                         DN_MemMetadataInit(name_cstr)                          DN_Literal(DN_MemMetadata){DN_CallSiteNow, DN_Str8Lit(name_cstr)}
-DN_API DN_Heap                  DN_HeapInitBasic                                       (DN_HeapBasicAllocFunc *basic_alloc, DN_HeapBasicDeallocFunc *basic_dealloc);
-DN_API DN_Heap                  DN_HeapInitVirtual                                     (DN_U32 page_size, DN_HeapVirtualReserveFunc *virtual_reserve, DN_HeapVirtualCommitFunc *virtual_commit, DN_HeapVirtualReleaseFunc *virtual_release);
-DN_API void*                    DN_HeapAllocCallSite                                   (DN_Heap *heap, DN_USize reserve, DN_USize commit, DN_HeapAllocFlag flags, DN_CallSite call_site);
-#define                         DN_HeapAlloc(heap, reserve, commit, flags, name_cstr)  DN_HeapAllocMetadata(heap, reserve, commit, flags, DN_MemMetadataInit(name_cstr));
-DN_API void                     DN_HeapDealloc                                         (DN_Heap *heap, void *ptr, DN_USize size);
+DN_API DN_Heap                  DN_HeapInitBasic                                                  (DN_HeapBasicAllocFunc *basic_alloc, DN_HeapBasicDeallocFunc *basic_dealloc);
+DN_API DN_Heap                  DN_HeapInitVirtual                                                (DN_U32 page_size, DN_HeapVirtualReserveFunc *virtual_reserve, DN_HeapVirtualCommitFunc *virtual_commit, DN_HeapVirtualReleaseFunc *virtual_release);
+DN_API void*                    DN_HeapAllocCallSite                                              (DN_Heap *heap, DN_USize reserve, DN_USize commit, DN_HeapAllocFlag flags, DN_CallSite call_site);
+#define                         DN_HeapAlloc(heap, reserve, commit, flags, name_cstr)             DN_HeapAllocCallSite(heap, reserve, commit, flags, DN_CallSiteNowNamed(name_cstr));
+DN_API void                     DN_HeapDealloc                                                    (DN_Heap *heap, void *ptr, DN_USize size);
 
 // NOTE: MemList
 // Overview
@@ -3013,34 +3145,50 @@ DN_API void                     DN_HeapDealloc                                  
 //
 //   In general for 99% of use-cases you want an `Arena` and if some API is not exposed on the
 //   `Arena` to then use the `MemList` API on the embedded `mem_list` backing the Arena.
-DN_API DN_MemList               DN_MemListFromBuffer                                        (void *buffer, DN_USize size, DN_MemFlags flags);
-DN_API DN_MemList               DN_MemListFromHeapCallSite                                  (DN_U64 reserve, DN_U64 commit, DN_MemFlags flags, DN_Heap heap, DN_CallSite call_site);
-#define                         DN_MemListFromHeap(reserve, commit, flags, heap, name_cstr) DN_MemListFromHeapCallSite(reserve, commit, flags, heap, DN_CallSiteNowNamed(name_cstr))
-DN_API void                     DN_MemListDeinit                                            (DN_MemList *mem);
-DN_API bool                     DN_MemListCommit                                            (DN_MemList *mem, DN_U64 size);
-DN_API bool                     DN_MemListCommitTo                                          (DN_MemList *mem, DN_U64 pos);
-DN_API bool                     DN_MemListGrow                                              (DN_MemList *mem, DN_U64 reserve, DN_U64 commit);
-DN_API void *                   DN_MemListAlloc                                             (DN_MemList *mem, DN_U64 size, DN_U8 align, DN_ZMem zmem);
-DN_API void *                   DN_MemListAllocContiguous                                   (DN_MemList *mem, DN_U64 size, DN_U8 align, DN_ZMem zmem);
-DN_API void *                   DN_MemListCopy                                              (DN_MemList *mem, void const *data, DN_U64 size, uint8_t align);
-DN_API void                     DN_MemListPopTo                                             (DN_MemList *mem, DN_U64 init_used);
-DN_API void                     DN_MemListPop                                               (DN_MemList *mem, DN_U64 amount);
-DN_API DN_U64                   DN_MemListPos                                               (DN_MemList const *mem);
-DN_API void                     DN_MemListClear                                             (DN_MemList *mem);
-DN_API bool                     DN_MemListOwnsPtr                                           (DN_MemList const *mem, void const *ptr);
-DN_API DN_Str8x64               DN_MemListInfoStr8x64                                       (DN_MemListInfo info);
-DN_API DN_MemListTemp           DN_MemListTempBegin                                         (DN_MemList *mem);
-DN_API void                     DN_MemListTempEnd                                           (DN_MemListTemp mem);
-#define                         DN_MemListNew(arena, T, zmem)                               (T *)DN_MemListAlloc(arena, sizeof(T), alignof(T), zmem)
-#define                         DN_MemListNewZ(arena, T)                                    (T *)DN_MemListAlloc(arena, sizeof(T), alignof(T), DN_ZMem_Yes)
-#define                         DN_MemListNewContiguous(arena, T, zmem)                     (T *)DN_MemListAllocContiguous(arena, sizeof(T), alignof(T), zmem)
-#define                         DN_MemListNewContiguousZ(arena, T)                          (T *)DN_MemListAllocContiguous(arena, sizeof(T), alignof(T), DN_ZMem_Yes)
-#define                         DN_MemListNewArray(arena, T, count, zmem)                   (T *)DN_MemListAlloc(arena, sizeof(T) * (count), alignof(T), zmem)
-#define                         DN_MemListNewArrayZ(arena, T, count)                        (T *)DN_MemListAlloc(arena, sizeof(T) * (count), alignof(T), DN_ZMem_Yes)
-#define                         DN_MemListNewArrayNoZ(arena, T, count)                      (T *)DN_MemListAlloc(arena, sizeof(T) * (count), alignof(T), DN_ZMem_No)
-#define                         DN_MemListNewCopy(arena, T, src)                            (T *)DN_MemListCopy(arena, (src), sizeof(T),            alignof(T))
-#define                         DN_MemListNewArrayCopy(arena, T, src, count)                (T *)DN_MemListCopy(arena, (src), sizeof(T)  * (count), alignof(T))
-
+DN_API DN_MemList*              DN_MemListFromBufferCallSite                                      (void *buffer, DN_USize size, DN_MemFlags flags, DN_CallSite call_site);
+#define                         DN_MemListFromBuffer(buffer, size, flags)                         DN_MemListFromBufferCallSite(buffer, size, flags, DN_CallSiteNow)
+#define                         DN_MemListFromBufferNamed(buffer, size, flags, name_cstr)         DN_MemListFromBufferCallSite(buffer, size, flags, DN_CallSiteNowNamed(name_cstr))
+DN_API DN_MemList*              DN_MemListFromHeapCallSite                                        (DN_U64 reserve, DN_U64 commit, DN_MemFlags flags, DN_Heap heap, DN_CallSite call_site);
+#define                         DN_MemListFromHeap(reserve, commit, flags, heap, name_cstr)       DN_MemListFromHeapCallSite(reserve, commit, flags, heap, DN_CallSiteNowNamed(name_cstr))
+DN_API void                     DN_MemListDeinit                                                  (DN_MemList *mem);
+DN_API bool                     DN_MemListCommit                                                  (DN_MemList *mem, DN_U64 size);
+DN_API bool                     DN_MemListCommitTo                                                (DN_MemList *mem, DN_U64 pos);
+#define                         DN_MemListGrow(mem, reserve, commit)                              DN_MemListGrowCallSite(mem, reserve, commit, DN_CallSiteNow)
+DN_API bool                     DN_MemListGrowCallSite                                            (DN_MemList *mem, DN_U64 reserve, DN_U64 commit, DN_CallSite call_site);
+#define                         DN_MemListAlloc(mem, size, align, zmem)                           DN_MemListAllocCallSite(mem, size, align, zmem, DN_CallSiteNow)
+DN_API void *                   DN_MemListAllocCallSite                                           (DN_MemList *mem, DN_U64 size, DN_U8 align, DN_ZMem zmem, DN_CallSite call_site);
+#define                         DN_MemListAllocContiguous(mem, size, align, zmem)                 DN_MemListAllocContiguousCallSite(mem, size, align, zmem, DN_CallSiteNow)
+#define                         DN_MemListAllocContiguousNamed(mem, size, align, zmem, name_cstr) DN_MemListAllocContiguousCallSite(mem, size, align, zmem, DN_CallSiteNowNamed(name_cstr))
+DN_API void *                   DN_MemListAllocContiguousCallSite                                 (DN_MemList *mem, DN_U64 size, DN_U8 align, DN_ZMem zmem, DN_CallSite call_site);
+#define                         DN_MemListCopy(mem, data, size, align)                            DN_MemListCopyCallSite(mem, data, size, align, DN_CallSiteNow)
+#define                         DN_MemListCopyNamed(mem, data, size, align, name_cstr)            DN_MemListCopyCallSite(mem, data, size, align, DN_CallSiteNowNamed(name_cstr))
+DN_API void *                   DN_MemListCopyCallSite                                            (DN_MemList *mem, void const *data, DN_U64 size, uint8_t align, DN_CallSite call_site);
+DN_API void                     DN_MemListPopTo                                                   (DN_MemList *mem, DN_U64 init_used);
+DN_API void                     DN_MemListPop                                                     (DN_MemList *mem, DN_U64 amount);
+DN_API DN_U64                   DN_MemListPos                                                     (DN_MemList const *mem);
+DN_API void                     DN_MemListClear                                                   (DN_MemList *mem);
+DN_API bool                     DN_MemListOwnsPtr                                                 (DN_MemList const *mem, void const *ptr);
+DN_API DN_Str8x64               DN_MemListInfoStr8x64                                             (DN_MemListInfo info);
+DN_API DN_MemListTemp           DN_MemListTempBegin                                               (DN_MemList *mem);
+DN_API void                     DN_MemListTempEnd                                                 (DN_MemListTemp mem);
+#define                         DN_MemListNew(arena, T, zmem)                                     (T *)DN_MemListAlloc(arena, sizeof(T), alignof(T), zmem)
+#define                         DN_MemListNewArray(arena, T, count, zmem)                         (T *)DN_MemListAlloc(arena, sizeof(T) * (count), alignof(T), zmem)
+#define                         DN_MemListNewArrayCopy(arena, T, src, count)                      (T *)DN_MemListCopy(arena, (src), sizeof(T)  * (count), alignof(T))
+#define                         DN_MemListNewArrayCopyNamed(arena, T, src, count, name_cstr)      (T *)DN_MemListCopyCallSite(arena, (src), sizeof(T) * (count), alignof(T), DN_CallSiteNowNamed(name_cstr))
+#define                         DN_MemListNewArrayNamed(arena, T, count, zmem, name_cstr)         (T *)DN_MemListAllocCallSite(arena, sizeof(T) * (count), alignof(T), zmem, DN_CallSiteNowNamed(name_cstr))
+#define                         DN_MemListNewArrayNoZ(arena, T, count)                            (T *)DN_MemListAlloc(arena, sizeof(T) * (count), alignof(T), DN_ZMem_No)
+#define                         DN_MemListNewArrayNoZNamed(arena, T, count, name_cstr)            (T *)DN_MemListAllocCallSite(arena, sizeof(T) * (count), alignof(T), DN_ZMem_No, DN_CallSiteNowNamed(name_cstr))
+#define                         DN_MemListNewArrayZ(arena, T, count)                              (T *)DN_MemListAlloc(arena, sizeof(T) * (count), alignof(T), DN_ZMem_Yes)
+#define                         DN_MemListNewArrayZNamed(arena, T, count, name_cstr)              (T *)DN_MemListAllocCallSite(arena, sizeof(T) * (count), alignof(T), DN_ZMem_Yes, DN_CallSiteNowNamed(name_cstr))
+#define                         DN_MemListNewContiguous(arena, T, zmem)                           (T *)DN_MemListAllocContiguous(arena, sizeof(T), alignof(T), zmem)
+#define                         DN_MemListNewContiguousNamed(arena, T, zmem, name_cstr)           (T *)DN_MemListAllocContiguousCallSite(arena, sizeof(T), alignof(T), zmem, DN_CallSiteNowNamed(name_cstr))
+#define                         DN_MemListNewContiguousZ(arena, T)                                (T *)DN_MemListAllocContiguous(arena, sizeof(T), alignof(T), DN_ZMem_Yes)
+#define                         DN_MemListNewContiguousZNamed(arena, T, name_cstr)                (T *)DN_MemListAllocContiguousCallSite(arena, sizeof(T), alignof(T), DN_ZMem_Yes, DN_CallSiteNowNamed(name_cstr))
+#define                         DN_MemListNewCopy(arena, T, src)                                  (T *)DN_MemListCopy(arena, (src), sizeof(T),            alignof(T))
+#define                         DN_MemListNewCopyNamed(arena, T, src, name_cstr)                  (T *)DN_MemListCopyCallSite(arena, (src), sizeof(T), alignof(T), DN_CallSiteNowNamed(name_cstr))
+#define                         DN_MemListNewNamed(arena, T, zmem, name_cstr)                     (T *)DN_MemListAllocCallSite(arena, sizeof(T), alignof(T), zmem, DN_CallSiteNowNamed(name_cstr))
+#define                         DN_MemListNewZ(arena, T)                                          (T *)DN_MemListAlloc(arena, sizeof(T), alignof(T), DN_ZMem_Yes)
+#define                         DN_MemListNewZNamed(arena, T, name_cstr)                          (T *)DN_MemListAllocCallSite(arena, sizeof(T), alignof(T), DN_ZMem_Yes, DN_CallSiteNowNamed(name_cstr))
 // NOTE: Arena
 // Overview
 //   `Arena`'s in this codebase are thin-layers over `MemList` but additionally provide
@@ -3085,371 +3233,444 @@ DN_API void                     DN_MemListTempEnd                               
    DN_ArenaTempEnd(&temp);
    DN_ArenaDeinit(&arena); // Frees the memory
  */
-DN_API DN_Arena                 DN_ArenaFromMemList                                       (DN_MemList *mem);
-DN_API DN_Arena                 DN_ArenaFromHeapCallSite                                  (DN_U64 reserve, DN_U64 commit, DN_MemFlags flags, DN_Heap heap, DN_CallSite call_site);
-#define                         DN_ArenaFromHeap(reserve, commit, flags, heap, name_cstr) DN_ArenaFromHeapCallSite(reserve, commit, flags, heap, DN_CallSiteNowNamed(name_cstr))
-DN_API DN_Arena                 DN_ArenaTempBeginFromMemList                              (DN_MemList *mem);
-DN_API DN_Arena                 DN_ArenaTempBeginFromArena                                (DN_Arena *arena);
-DN_API void                     DN_ArenaTempEnd                                           (DN_Arena *arena, DN_ArenaReset reset);
-DN_API void*                    DN_ArenaAlloc                                             (DN_Arena *arena, DN_U64 size, DN_U8 align, DN_ZMem z_mem);
-DN_API void*                    DN_ArenaAllocContiguous                                   (DN_Arena *arena, DN_U64 size, DN_U8 align, DN_ZMem z_arena);
-DN_API void*                    DN_ArenaCopy                                              (DN_Arena *arena, void const *data, DN_U64 size, DN_U8 align);
-DN_API void                     DN_ArenaDeinit                                            (DN_Arena *arena);
-DN_API bool                     DN_ArenaOwnsPtr                                           (DN_Arena const *arena, void *ptr);
+DN_API DN_Arena                 DN_ArenaFromMemList                                                  (DN_MemList *mem);
+DN_API DN_Arena                 DN_ArenaFromHeapCallSite                                             (DN_U64 reserve, DN_U64 commit, DN_MemFlags flags, DN_Heap heap, DN_CallSite call_site);
+#define                         DN_ArenaFromHeap(reserve, commit, flags, heap, name_cstr)            DN_ArenaFromHeapCallSite(reserve, commit, flags, heap, DN_CallSiteNowNamed(name_cstr))
+DN_API DN_Arena                 DN_ArenaTempBeginFromMemList                                         (DN_MemList *mem);
+DN_API DN_Arena                 DN_ArenaTempBeginFromArena                                           (DN_Arena *arena);
+DN_API void                     DN_ArenaTempEnd                                                      (DN_Arena *arena, DN_ArenaReset reset);
+DN_API void*                    DN_ArenaAllocCallSite                                                (DN_Arena *arena, DN_U64 size, DN_U8 align, DN_ZMem z_mem, DN_CallSite call_site);
+#define                         DN_ArenaAlloc(arena, size, align, z_mem)                             DN_ArenaAllocCallSite(arena, size, align, z_mem, DN_CallSiteNow)
+#define                         DN_ArenaAllocNamed(arena, size, align, z_mem, name_cstr)             DN_ArenaAllocCallSite(arena, size, align, z_mem, DN_CallSiteNowNamed(name_cstr))
+DN_API void*                    DN_ArenaAllocContiguousCallSite                                      (DN_Arena *arena, DN_U64 size, DN_U8 align, DN_ZMem z_arena, DN_CallSite call_site);
+#define                         DN_ArenaAllocContiguous(arena, size, align, z_arena)                 DN_ArenaAllocContiguousCallSite(arena, size, align, z_arena, DN_CallSiteNow)
+#define                         DN_ArenaAllocContiguousNamed(arena, size, align, z_arena, name_cstr) DN_ArenaAllocContiguousCallSite(arena, size, align, z_arena, DN_CallSiteNowNamed(name_cstr))
+DN_API void                     DN_ArenaClear                                                        (DN_Arena *arena);
+DN_API void*                    DN_ArenaCopyCallSite                                                 (DN_Arena *arena, void const *data, DN_U64 size, DN_U8 align, DN_CallSite call_site);
+#define                         DN_ArenaCopy(arena, data, size, align)                               DN_ArenaCopyCallSite(arena, data, size, align, DN_CallSiteNow)
+#define                         DN_ArenaCopyNamed(arena, data, size, align, name_cstr)               DN_ArenaCopyCallSite(arena, data, size, align, DN_CallSiteNowNamed(name_cstr))
+DN_API void                     DN_ArenaDeinit                                                       (DN_Arena *arena);
+DN_API bool                     DN_ArenaOwnsPtr                                                      (DN_Arena const *arena, void *ptr);
 
-#define                         DN_ArenaNew(arena, T, zmem)                               (T *)DN_ArenaAlloc(arena, sizeof(T), alignof(T), zmem)
-#define                         DN_ArenaNewZ(arena, T)                                    (T *)DN_ArenaAlloc(arena, sizeof(T), alignof(T), DN_ZMem_Yes)
-#define                         DN_ArenaNewContiguous(arena, T, zmem)                     (T *)DN_ArenaAllocContiguous(arena, sizeof(T), alignof(T), zmem)
-#define                         DN_ArenaNewContiguousZ(arena, T)                          (T *)DN_ArenaAllocContiguous(arena, sizeof(T), alignof(T), DN_ZMem_Yes)
-#define                         DN_ArenaNewArray(arena, T, count, zmem)                   (T *)DN_ArenaAlloc(arena, sizeof(T) * (count), alignof(T), zmem)
-#define                         DN_ArenaNewArrayZ(arena, T, count)                        (T *)DN_ArenaAlloc(arena, sizeof(T) * (count), alignof(T), DN_ZMem_Yes)
-#define                         DN_ArenaNewArrayNoZ(arena, T, count)                      (T *)DN_ArenaAlloc(arena, sizeof(T) * (count), alignof(T), DN_ZMem_No)
-#define                         DN_ArenaNewCopy(arena, T, src)                            (T *)DN_ArenaCopy(arena, (src), sizeof(T),            alignof(T))
-#define                         DN_ArenaNewArrayCopy(arena, T, src, count)                (T *)DN_ArenaCopy(arena, (src), sizeof(T)  * (count), alignof(T))
+#define                         DN_ArenaNew(arena, T, zmem)                                          (T *)DN_ArenaAlloc(arena, sizeof(T), alignof(T), zmem)
+#define                         DN_ArenaNewArray(arena, T, count, zmem)                              (T *)DN_ArenaAlloc(arena, sizeof(T) * (count), alignof(T), zmem)
+#define                         DN_ArenaNewArrayCopy(arena, T, src, count)                           (T *)DN_ArenaCopy(arena, (src), sizeof(T)  * (count), alignof(T))
+#define                         DN_ArenaNewArrayCopyNamed(arena, T, src, count, name_cstr)           (T *)DN_ArenaCopyCallSite(arena, (src), sizeof(T) * (count), alignof(T), DN_CallSiteNowNamed(name_cstr))
+#define                         DN_ArenaNewArrayNamed(arena, T, count, zmem, name_cstr)              (T *)DN_ArenaAllocCallSite(arena, sizeof(T) * (count), alignof(T), zmem, DN_CallSiteNowNamed(name_cstr))
+#define                         DN_ArenaNewArrayNoZ(arena, T, count)                                 (T *)DN_ArenaAlloc(arena, sizeof(T) * (count), alignof(T), DN_ZMem_No)
+#define                         DN_ArenaNewArrayNoZNamed(arena, T, count, name_cstr)                 (T *)DN_ArenaAllocCallSite(arena, sizeof(T) * (count), alignof(T), DN_ZMem_No, DN_CallSiteNowNamed(name_cstr))
+#define                         DN_ArenaNewArrayZ(arena, T, count)                                   (T *)DN_ArenaAlloc(arena, sizeof(T) * (count), alignof(T), DN_ZMem_Yes)
+#define                         DN_ArenaNewArrayZNamed(arena, T, count, name_cstr)                   (T *)DN_ArenaAllocCallSite(arena, sizeof(T) * (count), alignof(T), DN_ZMem_Yes, DN_CallSiteNowNamed(name_cstr))
+#define                         DN_ArenaNewContiguous(arena, T, zmem)                                (T *)DN_ArenaAllocContiguous(arena, sizeof(T), alignof(T), zmem)
+#define                         DN_ArenaNewContiguousNamed(arena, T, zmem, name_cstr)                (T *)DN_ArenaAllocContiguousCallSite(arena, sizeof(T), alignof(T), zmem, DN_CallSiteNowNamed(name_cstr))
+#define                         DN_ArenaNewContiguousZ(arena, T)                                     (T *)DN_ArenaAllocContiguous(arena, sizeof(T), alignof(T), DN_ZMem_Yes)
+#define                         DN_ArenaNewContiguousZNamed(arena, T, name_cstr)                     (T *)DN_ArenaAllocContiguousCallSite(arena, sizeof(T), alignof(T), DN_ZMem_Yes, DN_CallSiteNowNamed(name_cstr))
+#define                         DN_ArenaNewCopy(arena, T, src)                                       (T *)DN_ArenaCopy(arena, (src), sizeof(T),            alignof(T))
+#define                         DN_ArenaNewCopyNamed(arena, T, src, name_cstr)                       (T *)DN_ArenaCopyCallSite(arena, (src), sizeof(T), alignof(T), DN_CallSiteNowNamed(name_cstr))
+#define                         DN_ArenaNewNamed(arena, T, zmem, name_cstr)                          (T *)DN_ArenaAllocCallSite(arena, sizeof(T), alignof(T), zmem, DN_CallSiteNowNamed(name_cstr))
+#define                         DN_ArenaNewZ(arena, T)                                               (T *)DN_ArenaAlloc(arena, sizeof(T), alignof(T), DN_ZMem_Yes)
+#define                         DN_ArenaNewZNamed(arena, T, name_cstr)                               (T *)DN_ArenaAllocCallSite(arena, sizeof(T), alignof(T), DN_ZMem_Yes, DN_CallSiteNowNamed(name_cstr))
 
-DN_API DN_Pool                  DN_PoolFromArena                                          (DN_Arena *arena, DN_U8 align);
-DN_API bool                     DN_PoolIsValid                                            (DN_Pool const *pool);
-DN_API void *                   DN_PoolAlloc                                              (DN_Pool *pool, DN_USize size);
-DN_API void                     DN_PoolDealloc                                            (DN_Pool *pool, void *ptr);
-DN_API void *                   DN_PoolCopy                                               (DN_Pool *pool, void const *data, DN_U64 size, uint8_t align);
-#define                         DN_PoolNew(pool, T)                                       (T *)DN_PoolAlloc(pool, sizeof(T))
-#define                         DN_PoolNewArray(pool, T, count)                           (T *)DN_PoolAlloc(pool, count * sizeof(T))
-#define                         DN_PoolNewCopy(pool, T, src)                              (T *)DN_PoolCopy (pool, (src), sizeof(T),            alignof(T))
-#define                         DN_PoolNewArrayCopy(pool, T, src, count)                  (T *)DN_PoolCopy (pool, (src), sizeof(T)  * (count), alignof(T))
+DN_API DN_Pool                  DN_PoolFromArena                                                     (DN_Arena *arena, DN_U8 align);
+DN_API bool                     DN_PoolIsValid                                                       (DN_Pool const *pool);
+DN_API void *                   DN_PoolAllocCallSite                                                 (DN_Pool *pool, DN_USize size, DN_CallSite call_site);
+#define                         DN_PoolAlloc(pool, size)                                             DN_PoolAllocCallSite(pool, size, DN_CallSiteNow)
+#define                         DN_PoolAllocNamed(pool, size, name_cstr)                             DN_PoolAllocCallSite(pool, size, DN_CallSiteNowNamed(name_cstr))
+DN_API void                     DN_PoolDealloc                                                       (DN_Pool *pool, void *ptr);
+DN_API void *                   DN_PoolCopyCallSite                                                  (DN_Pool *pool, void const *data, DN_U64 size, uint8_t align, DN_CallSite call_site);
+#define                         DN_PoolCopy(pool, data, size, align)                                 DN_PoolCopyCallSite(pool, data, size, align, DN_CallSiteNow)
+#define                         DN_PoolCopyNamed(pool, data, size, align, name_cstr)                 DN_PoolCopyCallSite(pool, data, size, align, DN_CallSiteNowNamed(name_cstr))
+#define                         DN_PoolNew(pool, T)                                                  (T *)DN_PoolAlloc(pool, sizeof(T))
+#define                         DN_PoolNewArray(pool, T, count)                                      (T *)DN_PoolAlloc(pool, count * sizeof(T))
+#define                         DN_PoolNewArrayCopy(pool, T, src, count)                             (T *)DN_PoolCopy (pool, (src), sizeof(T)  * (count), alignof(T))
+#define                         DN_PoolNewArrayCopyNamed(pool, T, src, count, name_cstr)             (T *)DN_PoolCopyCallSite(pool, (src), sizeof(T) * (count), alignof(T), DN_CallSiteNowNamed(name_cstr))
+#define                         DN_PoolNewArrayNamed(pool, T, count, name_cstr)                      (T *)DN_PoolAllocCallSite(pool, count * sizeof(T), DN_CallSiteNowNamed(name_cstr))
+#define                         DN_PoolNewCopy(pool, T, src)                                         (T *)DN_PoolCopy (pool, (src), sizeof(T),            alignof(T))
+#define                         DN_PoolNewCopyNamed(pool, T, src, name_cstr)                         (T *)DN_PoolCopyCallSite(pool, (src), sizeof(T), alignof(T), DN_CallSiteNowNamed(name_cstr))
+#define                         DN_PoolNewNamed(pool, T, name_cstr)                                  (T *)DN_PoolAllocCallSite(pool, sizeof(T), DN_CallSiteNowNamed(name_cstr))
 
-DN_API DN_ErrSink*              DN_ErrSinkBegin_                                          (DN_ErrSink *err, DN_ErrSinkMode mode, DN_CallSite call_site);
-#define                         DN_ErrSinkBegin(err, mode)                                DN_ErrSinkBegin_(err, mode, DN_CallSiteNow)
-#define                         DN_ErrSinkBeginDefault(err)                               DN_ErrSinkBegin(err, DN_ErrSinkMode_Nil)
-DN_API bool                     DN_ErrSinkHasError                                        (DN_ErrSink *err);
-DN_API DN_ErrSinkMsg*           DN_ErrSinkEnd                                             (DN_Arena *arena, DN_ErrSink *err);
-DN_API DN_Str8                  DN_ErrSinkEndStr8                                         (DN_Arena *arena, DN_ErrSink *err);
-DN_API void                     DN_ErrSinkEndIgnore                                       (DN_ErrSink *err);
-DN_API bool                     DN_ErrSinkEndLogError_                                    (DN_ErrSink *err, DN_CallSite call_site, DN_Str8 msg);
-#define                         DN_ErrSinkEndLogError(err, err_msg)                       DN_ErrSinkEndLogError_(err, DN_CallSiteNow, err_msg)
-DN_API bool                     DN_ErrSinkEndLogErrorFV_                                  (DN_ErrSink *err, DN_CallSite call_site, DN_FMT_ATTRIB char const *fmt, va_list args);
-#define                         DN_ErrSinkEndLogErrorFV(err, fmt, args)                   DN_ErrSinkEndLogErrorFV_(err, DN_CallSiteNow, fmt, args)
-DN_API bool                     DN_ErrSinkEndLogErrorF_                                   (DN_ErrSink *err, DN_CallSite call_site, DN_FMT_ATTRIB char const *fmt, ...);
-#define                         DN_ErrSinkEndLogErrorF(err, fmt, ...)                     DN_ErrSinkEndLogErrorF_(err, DN_CallSiteNow, fmt, ##__VA_ARGS__)
-DN_API void                     DN_ErrSinkEndExitIfErrorF_                                (DN_ErrSink *err, DN_CallSite call_site, DN_U32 exit_val, DN_FMT_ATTRIB char const *fmt, ...);
-#define                         DN_ErrSinkEndExitIfErrorF(err, exit_val, fmt, ...)        DN_ErrSinkEndExitIfErrorF_(err, DN_CallSiteNow, exit_val, fmt, ##__VA_ARGS__)
-DN_API void                     DN_ErrSinkEndExitIfErrorFV_                               (DN_ErrSink *err, DN_CallSite call_site, DN_U32 exit_val, DN_FMT_ATTRIB char const *fmt, va_list args);
-#define                         DN_ErrSinkEndExitIfErrorFV(err, exit_val, fmt, args)      DN_ErrSinkEndExitIfErrorFV_(err, DN_CallSiteNow, exit_val, fmt, args)
-DN_API void                     DN_ErrSinkAppendFV_                                       (DN_ErrSink *err, DN_U32 error_code, DN_CallSite call_site, DN_FMT_ATTRIB char const *fmt, va_list args);
-#define                         DN_ErrSinkAppendFV(error, error_code, fmt, args)          DN_ErrSinkAppendFV_(error, error_code, DN_CallSiteNow, fmt, args)
-DN_API void                     DN_ErrSinkAppendF_                                        (DN_ErrSink *err, DN_U32 error_code, DN_CallSite call_site, DN_FMT_ATTRIB char const *fmt, ...);
-#define                         DN_ErrSinkAppendF(error, error_code, fmt, ...)            DN_ErrSinkAppendF_(error, error_code, DN_CallSiteNow, fmt, ##__VA_ARGS__)
+DN_API DN_ErrSink*              DN_ErrSinkBegin_                                                     (DN_ErrSink *err, DN_ErrSinkMode mode, DN_CallSite call_site);
+#define                         DN_ErrSinkBegin(err, mode)                                           DN_ErrSinkBegin_(err, mode, DN_CallSiteNow)
+#define                         DN_ErrSinkBeginDefault(err)                                          DN_ErrSinkBegin(err, DN_ErrSinkMode_Nil)
+DN_API bool                     DN_ErrSinkHasError                                                   (DN_ErrSink *err);
+DN_API DN_ErrSinkMsg*           DN_ErrSinkEnd                                                        (DN_Arena *arena, DN_ErrSink *err);
+DN_API DN_Str8                  DN_ErrSinkEndStr8                                                    (DN_Arena *arena, DN_ErrSink *err);
+DN_API void                     DN_ErrSinkEndIgnore                                                  (DN_ErrSink *err);
+DN_API bool                     DN_ErrSinkEndLogError_                                               (DN_ErrSink *err, DN_CallSite call_site, DN_Str8 msg);
+#define                         DN_ErrSinkEndLogError(err, err_msg)                                  DN_ErrSinkEndLogError_(err, DN_CallSiteNow, err_msg)
+DN_API bool                     DN_ErrSinkEndLogErrorFV_                                             (DN_ErrSink *err, DN_CallSite call_site, DN_FMT_ATTRIB char const *fmt, va_list args);
+#define                         DN_ErrSinkEndLogErrorFV(err, fmt, args)                              DN_ErrSinkEndLogErrorFV_(err, DN_CallSiteNow, fmt, args)
+DN_API bool                     DN_ErrSinkEndLogErrorF_                                              (DN_ErrSink *err, DN_CallSite call_site, DN_FMT_ATTRIB char const *fmt, ...);
+#define                         DN_ErrSinkEndLogErrorF(err, fmt, ...)                                DN_ErrSinkEndLogErrorF_(err, DN_CallSiteNow, fmt, ##__VA_ARGS__)
+DN_API void                     DN_ErrSinkEndExitIfErrorF_                                           (DN_ErrSink *err, DN_CallSite call_site, DN_U32 exit_val, DN_FMT_ATTRIB char const *fmt, ...);
+#define                         DN_ErrSinkEndExitIfErrorF(err, exit_val, fmt, ...)                   DN_ErrSinkEndExitIfErrorF_(err, DN_CallSiteNow, exit_val, fmt, ##__VA_ARGS__)
+DN_API void                     DN_ErrSinkEndExitIfErrorFV_                                          (DN_ErrSink *err, DN_CallSite call_site, DN_U32 exit_val, DN_FMT_ATTRIB char const *fmt, va_list args);
+#define                         DN_ErrSinkEndExitIfErrorFV(err, exit_val, fmt, args)                 DN_ErrSinkEndExitIfErrorFV_(err, DN_CallSiteNow, exit_val, fmt, args)
+DN_API void                     DN_ErrSinkAppendFV_                                                  (DN_ErrSink *err, DN_U32 error_code, DN_CallSite call_site, DN_FMT_ATTRIB char const *fmt, va_list args);
+#define                         DN_ErrSinkAppendFV(error, error_code, fmt, args)                     DN_ErrSinkAppendFV_(error, error_code, DN_CallSiteNow, fmt, args)
+DN_API void                     DN_ErrSinkAppendF_                                                   (DN_ErrSink *err, DN_U32 error_code, DN_CallSite call_site, DN_FMT_ATTRIB char const *fmt, ...);
+#define                         DN_ErrSinkAppendF(error, error_code, fmt, ...)                       DN_ErrSinkAppendF_(error, error_code, DN_CallSiteNow, fmt, ##__VA_ARGS__)
 
-DN_API DN_TcInitArgs            DN_TcInitArgsDefault                                      ();
-DN_API void                     DN_TcInit                                                 (DN_TcCore *tc, DN_U64 thread_id, DN_Arena *main_arena, DN_Arena *temp_arenas, DN_USize temp_arenas_count, DN_Arena *err_sink_arena);
-DN_API void                     DN_TcInitFromHeap                                         (DN_TcCore *tc, DN_U64 thread_id, DN_TcInitArgs args, DN_Heap heap);
-DN_API void                     DN_TcDeinit                                               (DN_TcCore *tc, DN_TcDeinitArenas deinit_arenas);
-DN_API void                     DN_TcEquip                                                (DN_TcCore *tc);
-DN_API DN_TcCore*               DN_TcGet                                                  ();
-DN_API DN_Arena*                DN_TcMainArena                                            ();
-DN_API DN_Pool*                 DN_TcMainPool                                             ();
-DN_API DN_Arena                 DN_TcTempArenaFromAllocator                               (DN_Allocator *conflicts, DN_USize count);
-DN_API DN_Arena                 DN_TcTempArenaFromArena                                   (DN_Arena **conflicts, DN_USize count);
-DN_API DN_TcScratch             DN_TcScratchBeginAllocator                                (DN_Allocator *conflicts, DN_USize count);
-DN_API DN_TcScratch             DN_TcScratchBeginArena                                    (DN_Arena **conflicts, DN_USize count);
-DN_API void                     DN_TcScratchEnd                                           (DN_TcScratch *scratch);
-DN_API void                     DN_TcSetFrameArena                                        (DN_Arena *arena);
-DN_API DN_Arena*                DN_TcFrameArena                                           ();
-DN_API DN_ErrSink*              DN_TcErrSink                                              ();
-#define                         DN_TcErrSinkBegin(mode)                                   DN_ErrSinkBegin(DN_TcErrSink(), mode)
-#define                         DN_TcErrSinkBeginDefault()                                DN_ErrSinkBeginDefault(DN_TcErrSink())
+DN_API DN_TcInitArgs            DN_TcInitArgsDefault                                                 ();
+DN_API void                     DN_TcInit                                                            (DN_TcCore *tc, DN_U64 thread_id, DN_Arena *main_arena, DN_Arena *temp_arenas, DN_USize temp_arenas_count, DN_Arena *err_sink_arena);
+DN_API void                     DN_TcInitFromHeap                                                    (DN_TcCore *tc, DN_U64 thread_id, DN_TcInitArgs args, DN_Heap heap);
+DN_API void                     DN_TcDeinit                                                          (DN_TcCore *tc, DN_TcDeinitArenas deinit_arenas);
+DN_API void                     DN_TcEquip                                                           (DN_TcCore *tc);
+DN_API DN_TcCore*               DN_TcGet                                                             ();
+DN_API DN_Arena*                DN_TcMainArena                                                       ();
+DN_API DN_Pool*                 DN_TcMainPool                                                        ();
+DN_API DN_Arena                 DN_TcTempArenaFromAllocator                                          (DN_Allocator *conflicts, DN_USize count);
+DN_API DN_Arena                 DN_TcTempArenaFromArena                                              (DN_Arena **conflicts, DN_USize count);
+DN_API DN_TcScratch             DN_TcScratchBeginAllocator                                           (DN_Allocator *conflicts, DN_USize count);
+DN_API DN_TcScratch             DN_TcScratchBeginArena                                               (DN_Arena **conflicts, DN_USize count);
+DN_API void                     DN_TcScratchEnd                                                      (DN_TcScratch *scratch);
+DN_API void                     DN_TcSetFrameArena                                                   (DN_Arena *arena);
+DN_API DN_Arena*                DN_TcFrameArena                                                      ();
+DN_API DN_ErrSink*              DN_TcErrSink                                                         ();
+#define                         DN_TcErrSinkBegin(mode)                                              DN_ErrSinkBegin(DN_TcErrSink(), mode)
+#define                         DN_TcErrSinkBeginDefault()                                           DN_ErrSinkBeginDefault(DN_TcErrSink())
 
-DN_API bool                     DN_CharIsAlphabet                                         (char ch);
-DN_API bool                     DN_CharIsDigit                                            (char ch);
-DN_API bool                     DN_CharIsAlphaNum                                         (char ch);
-DN_API bool                     DN_CharIsWhitespace                                       (char ch);
-DN_API bool                     DN_CharIsHex                                              (char ch);
-DN_API char                     DN_CharToLower                                            (char ch);
-DN_API char                     DN_CharToUpper                                            (char ch);
+DN_API bool                     DN_CharIsAlphabet                                                    (char ch);
+DN_API bool                     DN_CharIsDigit                                                       (char ch);
+DN_API bool                     DN_CharIsAlphaNum                                                    (char ch);
+DN_API bool                     DN_CharIsWhitespace                                                  (char ch);
+DN_API bool                     DN_CharIsHex                                                         (char ch);
+DN_API char                     DN_CharToLower                                                       (char ch);
+DN_API char                     DN_CharToUpper                                                       (char ch);
 
-DN_API DN_U64FromResult         DN_U64FromStr8Delimiters                                  (DN_Str8 string, DN_Str8 const *delimiters, DN_USize delimiters_count);
-DN_API DN_U64FromResult         DN_U64FromStr8Delimiter                                   (DN_Str8 string, DN_Str8 delimiter);
-DN_API DN_U64FromResult         DN_U64FromStr8                                            (DN_Str8 string);
-DN_API DN_U64FromResult         DN_U64FromPtrDelimiter                                    (void const *data, DN_USize size, DN_Str8 delimiter);
-DN_API DN_U64FromResult         DN_U64FromPtr                                             (void const *data, DN_USize size);
-DN_API DN_U64                   DN_U64FromPtrUnsafeDelimiter                              (void const *data, DN_USize size, DN_Str8 delimiter);
-DN_API DN_U64                   DN_U64FromPtrUnsafe                                       (void const *data, DN_USize size);
-DN_API DN_U64FromResult         DN_U64FromHexPtr                                          (void const *hex, DN_USize hex_count);
-DN_API DN_U64                   DN_U64FromHexPtrUnsafe                                    (void const *hex, DN_USize hex_count);
-DN_API DN_U64FromResult         DN_U64FromHexStr8                                         (DN_Str8 hex);
-DN_API DN_U64                   DN_U64FromHexStr8Unsafe                                   (DN_Str8 hex);
-DN_API DN_U64                   DN_U64FromU8x32HiBEUnsafe                                 (DN_U8x32 const *val); // Get U64 stored in big-endian at the high bytes [24:32)
-DN_API DN_U64FromResult         DN_U64FromU8x32HiBE                                       (DN_U8x32 const *val); // Checks [0:24) bytes aren't set before getting the U64
-DN_API DN_USize                 DN_USizeFromU8x32HiBEUnsafe                               (DN_U8x32 const *val); // Get USize stored in big-endian at the high bytes [32 - sizeof USize:32)
-DN_API DN_USizeFromResult       DN_USizeFromU8x32HiBE                                     (DN_U8x32 const *val); // Checks [0:sizeof USize) bytes aren't set before getting the U64
-DN_API DN_U32FromResult         DN_U32FromHexStr8                                         (DN_Str8 hex);
-DN_API DN_U32FromResult         DN_U32FromStr8Delimiters                                  (DN_Str8 string, DN_Str8 const *delimiters, DN_USize delimiters_count);
-DN_API DN_U32FromResult         DN_U32FromStr8Delimiter                                   (DN_Str8 string, DN_Str8 delimiter);
-DN_API DN_U32FromResult         DN_U32FromPtr                                             (void const *data, DN_USize size);
-DN_API DN_I64FromResult         DN_I64FromStr8Delimiters                                  (DN_Str8 string, DN_Str8 const *delimiters, DN_USize delimiters_count);
-DN_API DN_I64FromResult         DN_I64FromStr8Delimiter                                   (DN_Str8 string, DN_Str8 delimiter);
-DN_API DN_I64FromResult         DN_I64FromStr8                                            (DN_Str8 string);
-DN_API DN_I64FromResult         DN_I64FromPtr                                             (void const *data, DN_USize size);
-DN_API DN_I64                   DN_I64FromPtrUnsafe                                       (void const *data, DN_USize size);
+DN_API DN_U64FromResult         DN_U64FromStr8Delimiters                                             (DN_Str8 string, DN_Str8 const *delimiters, DN_USize delimiters_count);
+DN_API DN_U64FromResult         DN_U64FromStr8Delimiter                                              (DN_Str8 string, DN_Str8 delimiter);
+DN_API DN_U64FromResult         DN_U64FromStr8                                                       (DN_Str8 string);
+DN_API DN_U64FromResult         DN_U64FromPtrDelimiter                                               (void const *data, DN_USize size, DN_Str8 delimiter);
+DN_API DN_U64FromResult         DN_U64FromPtr                                                        (void const *data, DN_USize size);
+DN_API DN_U64                   DN_U64FromPtrUnsafeDelimiter                                         (void const *data, DN_USize size, DN_Str8 delimiter);
+DN_API DN_U64                   DN_U64FromPtrUnsafe                                                  (void const *data, DN_USize size);
+DN_API DN_U64FromResult         DN_U64FromHexPtr                                                     (void const *hex, DN_USize hex_count);
+DN_API DN_U64                   DN_U64FromHexPtrUnsafe                                               (void const *hex, DN_USize hex_count);
+DN_API DN_U64FromResult         DN_U64FromHexStr8                                                    (DN_Str8 hex);
+DN_API DN_U64                   DN_U64FromHexStr8Unsafe                                              (DN_Str8 hex);
+DN_API DN_U64                   DN_U64FromU8x32HiBEUnsafe                                            (DN_U8x32 const *val); // Get U64 stored in big-endian at the high bytes [24:32)
+DN_API DN_U64FromResult         DN_U64FromU8x32HiBE                                                  (DN_U8x32 const *val); // Checks [0:24) bytes aren't set before getting the U64
+DN_API DN_USize                 DN_USizeFromU8x32HiBEUnsafe                                          (DN_U8x32 const *val); // Get USize stored in big-endian at the high bytes [32 - sizeof USize:32)
+DN_API DN_USizeFromResult       DN_USizeFromU8x32HiBE                                                (DN_U8x32 const *val); // Checks [0:sizeof USize) bytes aren't set before getting the U64
+DN_API DN_U32FromResult         DN_U32FromHexStr8                                                    (DN_Str8 hex);
+DN_API DN_U32FromResult         DN_U32FromStr8Delimiters                                             (DN_Str8 string, DN_Str8 const *delimiters, DN_USize delimiters_count);
+DN_API DN_U32FromResult         DN_U32FromStr8Delimiter                                              (DN_Str8 string, DN_Str8 delimiter);
+DN_API DN_U32FromResult         DN_U32FromPtr                                                        (void const *data, DN_USize size);
+DN_API DN_I64FromResult         DN_I64FromStr8Delimiters                                             (DN_Str8 string, DN_Str8 const *delimiters, DN_USize delimiters_count);
+DN_API DN_I64FromResult         DN_I64FromStr8Delimiter                                              (DN_Str8 string, DN_Str8 delimiter);
+DN_API DN_I64FromResult         DN_I64FromStr8                                                       (DN_Str8 string);
+DN_API DN_I64FromResult         DN_I64FromPtr                                                        (void const *data, DN_USize size);
+DN_API DN_I64                   DN_I64FromPtrUnsafe                                                  (void const *data, DN_USize size);
 
-DN_API bool                     DN_U8x32Eq                                                (DN_U8x32 const *lhs, DN_U8x32 const *rhs);
-DN_API DN_U8x32                 DN_U8x32FromBytesLeftPadZ                                 (DN_U8 const *ptr, DN_USize size);
-DN_API DN_U8x32                 DN_U8x32FromHexUnsafe                                     (DN_Str8 hex_32b);
-DN_API DN_U8x32FromResult       DN_U8x32FromHex                                           (DN_Str8 hex_32b);
-DN_API DN_U8x32FromResult       DN_U8x32FromDecimalStr8                                   (DN_Str8 decimal); // Write decimal string (e.g. "12345") as big-endian 256-bit value
+DN_API bool                     DN_U8x32Eq                                                           (DN_U8x32 const *lhs, DN_U8x32 const *rhs);
+DN_API DN_U8x32                 DN_U8x32FromBytesLeftPadZ                                            (DN_U8 const *ptr, DN_USize size);
+DN_API DN_U8x32                 DN_U8x32FromHexUnsafe                                                (DN_Str8 hex_32b);
+DN_API DN_U8x32FromResult       DN_U8x32FromHex                                                      (DN_Str8 hex_32b);
+DN_API DN_U8x32FromResult       DN_U8x32FromDecimalStr8                                              (DN_Str8 decimal); // Write decimal string (e.g. "12345") as big-endian 256-bit value
 
-DN_API DN_Allocator             DN_AllocatorFromMemList                                   (DN_MemList *mem);
-DN_API DN_Allocator             DN_AllocatorFromArena                                     (DN_Arena *arena);
-DN_API DN_Allocator             DN_AllocatorFromPool                                      (DN_Pool *pool);
-DN_API void*                    DN_AllocatorAlloc                                         (DN_Allocator allocator, DN_USize count, DN_U8 align, DN_ZMem z_mem);
-#define                         DN_AllocatorNew(allocator, T, zmem)                       (T *)DN_AllocatorAlloc(allocator, sizeof(T), alignof(T), zmem)
-#define                         DN_AllocatorNewZ(allocator, T)                            (T *)DN_AllocatorAlloc(allocator, sizeof(T), alignof(T), DN_ZMem_Yes)
-#define                         DN_AllocatorNewNoZ(allocator, T)                          (T *)DN_AllocatorAlloc(allocator, sizeof(T), alignof(T), DN_ZMem_No)
-#define                         DN_AllocatorNewArray(allocator, T, count, zmem)           (T *)DN_AllocatorAlloc(allocator, sizeof(T) * (count), alignof(T), zmem)
-#define                         DN_AllocatorNewArrayZ(allocator, T, count)                (T *)DN_AllocatorAlloc(allocator, sizeof(T) * (count), alignof(T), DN_ZMem_Yes)
-#define                         DN_AllocatorNewArrayNoZ(allocator, T, count)              (T *)DN_AllocatorAlloc(allocator, sizeof(T) * (count), alignof(T), DN_ZMem_No)
+DN_API DN_Allocator             DN_AllocatorFromMemList                                              (DN_MemList *mem);
+DN_API DN_Allocator             DN_AllocatorFromArena                                                (DN_Arena *arena);
+DN_API DN_Allocator             DN_AllocatorFromPool                                                 (DN_Pool *pool);
+DN_API DN_Allocator             DN_AllocatorFromHeap                                                 (DN_Heap *heap);
+DN_API void*                    DN_AllocatorAllocCallSite                                            (DN_Allocator allocator, DN_USize size, DN_U8 align, DN_ZMem z_mem, DN_CallSite call_site);
+#define                         DN_AllocatorAlloc(allocator, count, align, z_mem)                    DN_AllocatorAllocCallSite(allocator, count, align, z_mem, DN_CallSiteNow)
+#define                         DN_AllocatorAllocNamed(allocator, count, align, z_mem, name_cstr)    DN_AllocatorAllocCallSite(allocator, count, align, z_mem, DN_CallSiteNowNamed(name_cstr))
+DN_API void                     DN_AllocatorDealloc                                                  (DN_Allocator allocator, void *ptr, DN_USize size);
+#define                         DN_AllocatorNew(allocator, T, zmem)                                  (T *)DN_AllocatorAlloc(allocator, sizeof(T), alignof(T), zmem)
+#define                         DN_AllocatorNewZ(allocator, T)                                       (T *)DN_AllocatorAlloc(allocator, sizeof(T), alignof(T), DN_ZMem_Yes)
+#define                         DN_AllocatorNewNoZ(allocator, T)                                     (T *)DN_AllocatorAlloc(allocator, sizeof(T), alignof(T), DN_ZMem_No)
+#define                         DN_AllocatorNewArray(allocator, T, count, zmem)                      (T *)DN_AllocatorAlloc(allocator, sizeof(T) * (count), alignof(T), zmem)
+#define                         DN_AllocatorNewArrayZ(allocator, T, count)                           (T *)DN_AllocatorAlloc(allocator, sizeof(T) * (count), alignof(T), DN_ZMem_Yes)
+#define                         DN_AllocatorNewArrayNoZ(allocator, T, count)                         (T *)DN_AllocatorAlloc(allocator, sizeof(T) * (count), alignof(T), DN_ZMem_No)
+#define                         DN_AllocatorNewNamed(allocator, T, zmem, name_cstr)                  (T *)DN_AllocatorAllocCallSite(allocator, sizeof(T), alignof(T), zmem, DN_CallSiteNowNamed(name_cstr))
+#define                         DN_AllocatorNewZNamed(allocator, T, name_cstr)                       (T *)DN_AllocatorAllocCallSite(allocator, sizeof(T), alignof(T), DN_ZMem_Yes, DN_CallSiteNowNamed(name_cstr))
+#define                         DN_AllocatorNewNoZNamed(allocator, T, name_cstr)                     (T *)DN_AllocatorAllocCallSite(allocator, sizeof(T), alignof(T), DN_ZMem_No, DN_CallSiteNowNamed(name_cstr))
+#define                         DN_AllocatorNewArrayNamed(allocator, T, count, zmem, name_cstr)      (T *)DN_AllocatorAllocCallSite(allocator, sizeof(T) * (count), alignof(T), zmem, DN_CallSiteNowNamed(name_cstr))
+#define                         DN_AllocatorNewArrayZNamed(allocator, T, count, name_cstr)           (T *)DN_AllocatorAllocCallSite(allocator, sizeof(T) * (count), alignof(T), DN_ZMem_Yes, DN_CallSiteNowNamed(name_cstr))
+#define                         DN_AllocatorNewArrayNoZNamed(allocator, T, count, name_cstr)         (T *)DN_AllocatorAllocCallSite(allocator, sizeof(T) * (count), alignof(T), DN_ZMem_No, DN_CallSiteNowNamed(name_cstr))
 
-DN_API DN_USize                 DN_FmtVCount                                              (DN_FMT_ATTRIB char const *fmt, va_list args);
-DN_API DN_USize                 DN_FmtCount                                               (DN_FMT_ATTRIB char const *fmt, ...);
-DN_API DN_FmtAppendResult       DN_FmtVAppend                                             (char *buf, DN_USize *buf_size, DN_USize buf_max, char const *fmt, va_list args);
-DN_API DN_FmtAppendResult       DN_FmtAppend                                              (char *buf, DN_USize *buf_size, DN_USize buf_max, char const *fmt, ...);
-DN_API DN_FmtAppendResult       DN_FmtAppendTruncate                                      (char *buf, DN_USize *buf_size, DN_USize buf_max, DN_Str8 truncator, char const *fmt, ...);
-DN_API DN_USize                 DN_CStr8Count                                             (char const *src);
-DN_API DN_USize                 DN_CStr16Count                                            (wchar_t const *src);
+DN_API DN_USize                 DN_FmtVCount                                                         (DN_FMT_ATTRIB char const *fmt, va_list args);
+DN_API DN_USize                 DN_FmtCount                                                          (DN_FMT_ATTRIB char const *fmt, ...);
+DN_API DN_FmtAppendResult       DN_FmtVAppend                                                        (char *buf, DN_USize *buf_size, DN_USize buf_max, char const *fmt, va_list args);
+DN_API DN_FmtAppendResult       DN_FmtAppend                                                         (char *buf, DN_USize *buf_size, DN_USize buf_max, char const *fmt, ...);
+DN_API DN_FmtAppendResult       DN_FmtAppendTruncate                                                 (char *buf, DN_USize *buf_size, DN_USize buf_max, DN_Str8 truncator, char const *fmt, ...);
+DN_API DN_USize                 DN_CStr8Count                                                        (char const *src);
+DN_API DN_USize                 DN_CStr16Count                                                       (wchar_t const *src);
 
-#define                         DN_Str16Lit(string)                                       DN_Str16{(wchar_t *)(string), sizeof(string)/sizeof(string[0]) - 1}
-#define                         DN_Str16FromPtr(data, count)                              DN_Literal(DN_Str16){(wchar_t *)(data), (DN_USize)(count)}
+// NOTE: Strings
+// API
+//   DN_Str8Is
+//     Identify if the string satisfies one or more of the types indicated by `flags` such as
+//     whether or not the string contains valid hex, is all uppercase, all digits and so forth.
+//     Flags can be combined to check more than one condition at once. If more than one flag is set
+//     all conditions must be met for the returned value to be successful.
+//
+//     An empty `string` is considered a failure and the returned `success` value is false.
+#define                         DN_Str16Lit(string)                                                  DN_Str16{(wchar_t *)(string), sizeof(string)/sizeof(string[0]) - 1}
+#define                         DN_Str16FromPtr(data, count)                                         DN_Literal(DN_Str16){(wchar_t *)(data), (DN_USize)(count)}
 
-#define                         DN_Str8Lit(c_str)                                         DN_Literal(DN_Str8){(char *)(c_str), sizeof(c_str) - 1}
-#define                         DN_Str8PrintFmt(string)                                   (int)((string).count), (string).data
+#define                         DN_Str8Lit(c_str)                                                    DN_Literal(DN_Str8){(char *)(c_str), sizeof(c_str) - 1}
+#define                         DN_Str8PrintFmt(string)                                              (int)((string).count), (string).data
 
-#define                         DN_Str8FromPtr(data, count)                               DN_Literal(DN_Str8){(char *)(data), (DN_USize)(count)}
-#define                         DN_Str8FromStruct(ptr)                                    DN_Str8FromPtr((ptr)->data, (ptr)->count)
-#define                         DN_Str8FromLitArray(c_array)                              DN_Str8FromPtr(c_array, DN_ArrayCountU(c_array))
-DN_API DN_Str8                  DN_Str8AllocAllocator                                     (DN_USize count, DN_ZMem z_mem, DN_Allocator allocator);
-DN_API DN_Str8                  DN_Str8AllocArena                                         (DN_USize count, DN_ZMem z_mem, DN_Arena *arena);
-DN_API DN_Str8                  DN_Str8AllocPool                                          (DN_USize count, DN_Pool *pool);
+#define                         DN_Str8FromPtr(data, count)                                          DN_Literal(DN_Str8){(char *)(data), (DN_USize)(count)}
+#define                         DN_Str8FromStruct(ptr)                                               DN_Str8FromPtr((ptr)->data, (ptr)->count)
+#define                         DN_Str8FromLitArray(c_array)                                         DN_Str8FromPtr(c_array, DN_ArrayCountU(c_array))
+DN_API DN_Str8                  DN_Str8AllocAllocatorCallSite                                        (DN_USize count, DN_ZMem z_mem, DN_Allocator allocator, DN_CallSite call_site);
+#define                         DN_Str8AllocAllocator(count, z_mem, allocator)                       DN_Str8AllocAllocatorCallSite(count, z_mem, allocator, DN_CallSiteNow)
+#define                         DN_Str8AllocAllocatorNamed(count, z_mem, allocator, name_cstr)       DN_Str8AllocAllocatorCallSite(count, z_mem, allocator, DN_CallSiteNowNamed(name_cstr))
+DN_API DN_Str8                  DN_Str8AllocArenaCallSite                                            (DN_USize count, DN_ZMem z_mem, DN_Arena *arena, DN_CallSite call_site);
+#define                         DN_Str8AllocArena(count, z_mem, arena)                               DN_Str8AllocArenaCallSite(count, z_mem, arena, DN_CallSiteNow)
+#define                         DN_Str8AllocArenaNamed(count, z_mem, arena, name_cstr)               DN_Str8AllocArenaCallSite(count, z_mem, arena, DN_CallSiteNowNamed(name_cstr))
+DN_API DN_Str8                  DN_Str8AllocPoolCallSite                                             (DN_USize count, DN_Pool *pool, DN_CallSite call_site);
+#define                         DN_Str8AllocPool(count, pool)                                        DN_Str8AllocPoolCallSite(count, pool, DN_CallSiteNow)
+#define                         DN_Str8AllocPoolNamed(count, pool, name_cstr)                        DN_Str8AllocPoolCallSite(count, pool, DN_CallSiteNowNamed(name_cstr))
 
-DN_API DN_Str8                  DN_Str8FromCStr8                                          (char const *src);
-DN_API DN_Str8                  DN_Str8FromCStr8Arena                                     (char const *src, DN_Arena *arena);
-DN_API DN_Str8                  DN_Str8FromPtrArena                                       (void const *data, DN_USize count, DN_Arena *arena);
-DN_API DN_Str8                  DN_Str8FromPtrPool                                        (void const *data, DN_USize count, DN_Pool *pool);
-DN_API DN_Str8                  DN_Str8FromStr8Allocator                                  (DN_Str8 string, DN_Allocator allocator);
-DN_API DN_Str8                  DN_Str8FromStr8Arena                                      (DN_Str8 string, DN_Arena *arena);
-DN_API DN_Str8                  DN_Str8FromStr8Pool                                       (DN_Str8 string, DN_Pool *pool);
-DN_API DN_Str8                  DN_Str8FmtVAllocator                                      (DN_Allocator allocator, DN_FMT_ATTRIB char const *fmt, va_list args);
-DN_API DN_Str8                  DN_Str8FmtVArena                                          (DN_Arena *arena, DN_FMT_ATTRIB char const *fmt, va_list args);
-DN_API DN_Str8                  DN_Str8FmtAllocator                                       (DN_Allocator allocator, DN_FMT_ATTRIB char const *fmt, ...);
-DN_API DN_Str8                  DN_Str8FmtArena                                           (DN_Arena *arena, DN_FMT_ATTRIB char const *fmt, ...);
-DN_API DN_Str8                  DN_Str8FmtVPool                                           (DN_Pool *pool, DN_FMT_ATTRIB char const *fmt, va_list args);
-DN_API DN_Str8                  DN_Str8FmtPool                                            (DN_Pool *pool, DN_FMT_ATTRIB char const *fmt, ...);
+DN_API DN_Str8                  DN_Str8FromCStr8                                                     (char const *src);
+DN_API DN_Str8                  DN_Str8FromCStr8ArenaCallSite                                        (char const *src, DN_Arena *arena, DN_CallSite call_site);
+#define                         DN_Str8FromCStr8Arena(src, arena)                                    DN_Str8FromCStr8ArenaCallSite(src, arena, DN_CallSiteNow)
+#define                         DN_Str8FromCStr8ArenaNamed(src, arena, name_cstr)                    DN_Str8FromCStr8ArenaCallSite(src, arena, DN_CallSiteNowNamed(name_cstr))
+DN_API DN_Str8                  DN_Str8FromPtrArenaCallSite                                          (void const *data, DN_USize count, DN_Arena *arena, DN_CallSite call_site);
+#define                         DN_Str8FromPtrArena(data, count, arena)                              DN_Str8FromPtrArenaCallSite(data, count, arena, DN_CallSiteNow)
+#define                         DN_Str8FromPtrArenaNamed(data, count, arena, name_cstr)              DN_Str8FromPtrArenaCallSite(data, count, arena, DN_CallSiteNowNamed(name_cstr))
+DN_API DN_Str8                  DN_Str8FromPtrPoolCallSite                                           (void const *data, DN_USize count, DN_Pool *pool, DN_CallSite call_site);
+#define                         DN_Str8FromPtrPool(data, count, pool)                                DN_Str8FromPtrPoolCallSite(data, count, pool, DN_CallSiteNow)
+#define                         DN_Str8FromPtrPoolNamed(data, count, pool, name_cstr)                DN_Str8FromPtrPoolCallSite(data, count, pool, DN_CallSiteNowNamed(name_cstr))
+DN_API DN_Str8                  DN_Str8FromStr8AllocatorCallSite                                     (DN_Str8 string, DN_Allocator allocator, DN_CallSite call_site);
+#define                         DN_Str8FromStr8Allocator(string, allocator)                          DN_Str8FromStr8AllocatorCallSite(string, allocator, DN_CallSiteNow)
+#define                         DN_Str8FromStr8AllocatorNamed(string, allocator, name_cstr)          DN_Str8FromStr8AllocatorCallSite(string, allocator, DN_CallSiteNowNamed(name_cstr))
+DN_API DN_Str8                  DN_Str8FromStr8ArenaCallSite                                         (DN_Str8 string, DN_Arena *arena, DN_CallSite call_site);
+#define                         DN_Str8FromStr8Arena(string, arena)                                  DN_Str8FromStr8ArenaCallSite(string, arena, DN_CallSiteNow)
+#define                         DN_Str8FromStr8ArenaNamed(string, arena, name_cstr)                  DN_Str8FromStr8ArenaCallSite(string, arena, DN_CallSiteNowNamed(name_cstr))
+DN_API DN_Str8                  DN_Str8FromStr8PoolCallSite                                          (DN_Str8 string, DN_Pool *pool, DN_CallSite call_site);
+#define                         DN_Str8FromStr8Pool(string, pool)                                    DN_Str8FromStr8PoolCallSite(string, pool, DN_CallSiteNow)
+#define                         DN_Str8FromStr8PoolNamed(string, pool, name_cstr)                    DN_Str8FromStr8PoolCallSite(string, pool, DN_CallSiteNowNamed(name_cstr))
+DN_API DN_Str8                  DN_Str8FmtVAllocatorCallSite                                         (DN_Allocator allocator, DN_FMT_ATTRIB char const *fmt, va_list args, DN_CallSite call_site);
+#define                         DN_Str8FmtVAllocator(allocator, fmt, args)                           DN_Str8FmtVAllocatorCallSite(allocator, fmt, args, DN_CallSiteNow)
+#define                         DN_Str8FmtVAllocatorNamed(allocator, fmt, args, name_cstr)           DN_Str8FmtVAllocatorCallSite(allocator, fmt, args, DN_CallSiteNowNamed(name_cstr))
+DN_API DN_Str8                  DN_Str8FmtVArenaCallSite                                             (DN_Arena *arena, DN_FMT_ATTRIB char const *fmt, va_list args, DN_CallSite call_site);
+#define                         DN_Str8FmtVArena(arena, fmt, args)                                   DN_Str8FmtVArenaCallSite(arena, fmt, args, DN_CallSiteNow)
+#define                         DN_Str8FmtVArenaNamed(arena, fmt, args, name_cstr)                   DN_Str8FmtVArenaCallSite(arena, fmt, args, DN_CallSiteNowNamed(name_cstr))
+DN_API DN_Str8                  DN_Str8FmtAllocatorCallSite                                          (DN_Allocator allocator, DN_CallSite call_site, DN_FMT_ATTRIB char const *fmt, ...);
+#define                         DN_Str8FmtAllocator(allocator, fmt, ...)                             DN_Str8FmtAllocatorCallSite(allocator, DN_CallSiteNow, fmt, ## __VA_ARGS__)
+#define                         DN_Str8FmtAllocatorNamed(allocator, name_cstr, fmt, ...)             DN_Str8FmtAllocatorCallSite(allocator, DN_CallSiteNowNamed(name_cstr), fmt, ## __VA_ARGS__)
+DN_API DN_Str8                  DN_Str8FmtArenaCallSite                                              (DN_Arena *arena, DN_CallSite call_site, DN_FMT_ATTRIB char const *fmt, ...);
+#define                         DN_Str8FmtArena(arena, fmt, ...)                                     DN_Str8FmtArenaCallSite(arena, DN_CallSiteNow, fmt, ## __VA_ARGS__)
+#define                         DN_Str8FmtArenaNamed(arena, name_cstr, fmt, ...)                     DN_Str8FmtArenaCallSite(arena, DN_CallSiteNowNamed(name_cstr), fmt, ## __VA_ARGS__)
+DN_API DN_Str8                  DN_Str8FmtVPoolCallSite                                              (DN_Pool *pool, DN_FMT_ATTRIB char const *fmt, va_list args, DN_CallSite call_site);
+#define                         DN_Str8FmtVPool(pool, fmt, args)                                     DN_Str8FmtVPoolCallSite(pool, fmt, args, DN_CallSiteNow)
+#define                         DN_Str8FmtVPoolNamed(pool, fmt, args, name_cstr)                     DN_Str8FmtVPoolCallSite(pool, fmt, args, DN_CallSiteNowNamed(name_cstr))
+DN_API DN_Str8                  DN_Str8FmtPoolCallSite                                               (DN_Pool *pool, DN_CallSite call_site, DN_FMT_ATTRIB char const *fmt, ...);
+#define                         DN_Str8FmtPool(pool, fmt, ...)                                       DN_Str8FmtPoolCallSite(pool, DN_CallSiteNow, fmt, ## __VA_ARGS__)
+#define                         DN_Str8FmtPoolNamed(pool, name_cstr, fmt, ...)                       DN_Str8FmtPoolCallSite(pool, DN_CallSiteNowNamed(name_cstr), fmt, ## __VA_ARGS__)
 
-DN_API DN_Str8x16               DN_Str8x16FromFmt                                         (DN_FMT_ATTRIB char const *fmt, ...);
-DN_API DN_Str8x16               DN_Str8x16FromFmtV                                        (DN_FMT_ATTRIB char const *fmt, va_list args);
-DN_API DN_Str8x32               DN_Str8x32FromFmt                                         (DN_FMT_ATTRIB char const *fmt, ...);
-DN_API DN_Str8x32               DN_Str8x32FromFmtV                                        (DN_FMT_ATTRIB char const *fmt, va_list args);
-DN_API DN_Str8x64               DN_Str8x64FromFmt                                         (DN_FMT_ATTRIB char const *fmt, ...);
-DN_API DN_Str8x64               DN_Str8x64FromFmtV                                        (DN_FMT_ATTRIB char const *fmt, va_list args);
-DN_API DN_Str8x128              DN_Str8x128FromFmt                                        (DN_FMT_ATTRIB char const *fmt, ...);
-DN_API DN_Str8x256              DN_Str8x256FromFmtV                                       (DN_FMT_ATTRIB char const *fmt, va_list args);
-DN_API DN_Str8x256              DN_Str8x256FromFmt                                        (DN_FMT_ATTRIB char const *fmt, ...);
-DN_API DN_Str8x256              DN_Str8x256FromFmtV                                       (DN_FMT_ATTRIB char const *fmt, va_list args);
-DN_API DN_Str8x512              DN_Str8x512FromFmt                                        (DN_FMT_ATTRIB char const *fmt, ...);
-DN_API DN_Str8x512              DN_Str8x512FromFmtV                                       (DN_FMT_ATTRIB char const *fmt, va_list args);
-DN_API DN_Str8x1024             DN_Str8x1024FromFmt                                       (DN_FMT_ATTRIB char const *fmt, ...);
-DN_API DN_Str8x1024             DN_Str8x1024FromFmtV                                      (DN_FMT_ATTRIB char const *fmt, va_list args);
-DN_API void                     DN_Str8x16AppendFmt                                       (DN_Str8x16 *str, DN_FMT_ATTRIB char const *fmt, ...);
-DN_API void                     DN_Str8x16AppendFmtV                                      (DN_Str8x16 *str, DN_FMT_ATTRIB char const *fmt, va_list args);
-DN_API void                     DN_Str8x32AppendFmt                                       (DN_Str8x32 *str, DN_FMT_ATTRIB char const *fmt, ...);
-DN_API void                     DN_Str8x32AppendFmtV                                      (DN_Str8x32 *str, DN_FMT_ATTRIB char const *fmt, va_list args);
-DN_API void                     DN_Str8x64AppendFmt                                       (DN_Str8x64 *str, DN_FMT_ATTRIB char const *fmt, ...);
-DN_API void                     DN_Str8x64AppendFmtV                                      (DN_Str8x64 *str, DN_FMT_ATTRIB char const *fmt, va_list args);
-DN_API void                     DN_Str8x128AppendFmt                                      (DN_Str8x128 *str, DN_FMT_ATTRIB char const *fmt, ...);
-DN_API void                     DN_Str8x128AppendFmtV                                     (DN_Str8x128 *str, DN_FMT_ATTRIB char const *fmt, va_list args);
-DN_API void                     DN_Str8x256AppendFmt                                      (DN_Str8x256 *str, DN_FMT_ATTRIB char const *fmt, ...);
-DN_API void                     DN_Str8x256AppendFmtV                                     (DN_Str8x256 *str, DN_FMT_ATTRIB char const *fmt, va_list args);
-DN_API void                     DN_Str8x512AppendFmt                                      (DN_Str8x512 *str, DN_FMT_ATTRIB char const *fmt, ...);
-DN_API void                     DN_Str8x512AppendFmtV                                     (DN_Str8x512 *str, DN_FMT_ATTRIB char const *fmt, va_list args);
-DN_API void                     DN_Str8x1024AppendFmt                                     (DN_Str8x1024 *str, DN_FMT_ATTRIB char const *fmt, ...);
-DN_API void                     DN_Str8x1024AppendFmtV                                    (DN_Str8x1024 *str, DN_FMT_ATTRIB char const *fmt, va_list args);
+DN_API DN_Str8x16               DN_Str8x16FromFmt                                                    (DN_FMT_ATTRIB char const *fmt, ...);
+DN_API DN_Str8x16               DN_Str8x16FromFmtV                                                   (DN_FMT_ATTRIB char const *fmt, va_list args);
+DN_API DN_Str8x32               DN_Str8x32FromFmt                                                    (DN_FMT_ATTRIB char const *fmt, ...);
+DN_API DN_Str8x32               DN_Str8x32FromFmtV                                                   (DN_FMT_ATTRIB char const *fmt, va_list args);
+DN_API DN_Str8x64               DN_Str8x64FromFmt                                                    (DN_FMT_ATTRIB char const *fmt, ...);
+DN_API DN_Str8x64               DN_Str8x64FromFmtV                                                   (DN_FMT_ATTRIB char const *fmt, va_list args);
+DN_API DN_Str8x128              DN_Str8x128FromFmt                                                   (DN_FMT_ATTRIB char const *fmt, ...);
+DN_API DN_Str8x256              DN_Str8x256FromFmtV                                                  (DN_FMT_ATTRIB char const *fmt, va_list args);
+DN_API DN_Str8x256              DN_Str8x256FromFmt                                                   (DN_FMT_ATTRIB char const *fmt, ...);
+DN_API DN_Str8x256              DN_Str8x256FromFmtV                                                  (DN_FMT_ATTRIB char const *fmt, va_list args);
+DN_API DN_Str8x512              DN_Str8x512FromFmt                                                   (DN_FMT_ATTRIB char const *fmt, ...);
+DN_API DN_Str8x512              DN_Str8x512FromFmtV                                                  (DN_FMT_ATTRIB char const *fmt, va_list args);
+DN_API DN_Str8x1024             DN_Str8x1024FromFmt                                                  (DN_FMT_ATTRIB char const *fmt, ...);
+DN_API DN_Str8x1024             DN_Str8x1024FromFmtV                                                 (DN_FMT_ATTRIB char const *fmt, va_list args);
+DN_API void                     DN_Str8x16AppendFmt                                                  (DN_Str8x16 *str, DN_FMT_ATTRIB char const *fmt, ...);
+DN_API void                     DN_Str8x16AppendFmtV                                                 (DN_Str8x16 *str, DN_FMT_ATTRIB char const *fmt, va_list args);
+DN_API void                     DN_Str8x32AppendFmt                                                  (DN_Str8x32 *str, DN_FMT_ATTRIB char const *fmt, ...);
+DN_API void                     DN_Str8x32AppendFmtV                                                 (DN_Str8x32 *str, DN_FMT_ATTRIB char const *fmt, va_list args);
+DN_API void                     DN_Str8x64AppendFmt                                                  (DN_Str8x64 *str, DN_FMT_ATTRIB char const *fmt, ...);
+DN_API void                     DN_Str8x64AppendFmtV                                                 (DN_Str8x64 *str, DN_FMT_ATTRIB char const *fmt, va_list args);
+DN_API void                     DN_Str8x128AppendFmt                                                 (DN_Str8x128 *str, DN_FMT_ATTRIB char const *fmt, ...);
+DN_API void                     DN_Str8x128AppendFmtV                                                (DN_Str8x128 *str, DN_FMT_ATTRIB char const *fmt, va_list args);
+DN_API void                     DN_Str8x256AppendFmt                                                 (DN_Str8x256 *str, DN_FMT_ATTRIB char const *fmt, ...);
+DN_API void                     DN_Str8x256AppendFmtV                                                (DN_Str8x256 *str, DN_FMT_ATTRIB char const *fmt, va_list args);
+DN_API void                     DN_Str8x512AppendFmt                                                 (DN_Str8x512 *str, DN_FMT_ATTRIB char const *fmt, ...);
+DN_API void                     DN_Str8x512AppendFmtV                                                (DN_Str8x512 *str, DN_FMT_ATTRIB char const *fmt, va_list args);
+DN_API void                     DN_Str8x1024AppendFmt                                                (DN_Str8x1024 *str, DN_FMT_ATTRIB char const *fmt, ...);
+DN_API void                     DN_Str8x1024AppendFmtV                                               (DN_Str8x1024 *str, DN_FMT_ATTRIB char const *fmt, va_list args);
 
-DN_API DN_Str8x32               DN_Str8x32FromU64                                         (DN_U64 val, char seperator);
-DN_API bool                     DN_Str8Is                                                 (DN_Str8 string, DN_Str8IsFlags flags);
-DN_API char *                   DN_Str8End                                                (DN_Str8 string);
-DN_API DN_Str8                  DN_Str8Subset                                             (DN_Str8 string, DN_USize offset, DN_USize count);
-DN_API DN_Str8                  DN_Str8Advance                                            (DN_Str8 string, DN_USize amount);
-DN_API DN_Str8                  DN_Str8NextLine                                           (DN_Str8 string);
-DN_API DN_Str8BSplitResult      DN_Str8BSplitArray                                        (DN_Str8 string, DN_Str8 const *find, DN_USize find_size);
-DN_API DN_Str8BSplitResult      DN_Str8BSplit                                             (DN_Str8 string, DN_Str8 find);
-DN_API DN_Str8BSplitResult      DN_Str8BSplitLastArray                                    (DN_Str8 string, DN_Str8 const *find, DN_USize find_size);
-DN_API DN_Str8BSplitResult      DN_Str8BSplitLast                                         (DN_Str8 string, DN_Str8 find);
-DN_API DN_USize                 DN_Str8Split                                              (DN_Str8 string, DN_Str8 delimiter, DN_Str8 *splits, DN_USize splits_count, DN_Str8SplitFlags mode);
-DN_API DN_Str8SplitResult       DN_Str8SplitArena                                         (DN_Str8 string, DN_Str8 delimiter, DN_Str8SplitFlags mode, DN_Arena *arena);
-DN_API DN_Str8FindResult        DN_Str8FindStr8Array                                      (DN_Str8 string, DN_Str8 const *find, DN_USize find_size, DN_Str8EqCase eq_case);
-DN_API DN_Str8FindResult        DN_Str8FindStr8                                           (DN_Str8 string, DN_Str8 find, DN_Str8EqCase eq_case);
-DN_API DN_Str8FindResult        DN_Str8Find                                               (DN_Str8 string, DN_Str8FindFlag flags);
-DN_API DN_Str8                  DN_Str8Segment                                            (DN_Arena *arena, DN_Str8 src, DN_USize segment_size, char segment_char);
-DN_API DN_Str8                  DN_Str8ReverseSegment                                     (DN_Arena *arena, DN_Str8 src, DN_USize segment_size, char segment_char);
-DN_API bool                     DN_Str8Eq                                                 (DN_Str8 lhs, DN_Str8 rhs, DN_Str8EqCase eq_case);
-DN_API bool                     DN_Str8EqSensitive                                        (DN_Str8 lhs, DN_Str8 rhs);
-DN_API bool                     DN_Str8EqInsensitive                                      (DN_Str8 lhs, DN_Str8 rhs);
-DN_API bool                     DN_Str8StartsWith                                         (DN_Str8 string, DN_Str8 prefix, DN_Str8EqCase eq_case);
-DN_API bool                     DN_Str8StartsWithSensitive                                (DN_Str8 string, DN_Str8 prefix);
-DN_API bool                     DN_Str8StartsWithInsensitive                              (DN_Str8 string, DN_Str8 prefix);
-DN_API bool                     DN_Str8EndsWith                                           (DN_Str8 string, DN_Str8 prefix, DN_Str8EqCase eq_case);
-DN_API bool                     DN_Str8EndsWithSensitive                                  (DN_Str8 string, DN_Str8 prefix);
-DN_API bool                     DN_Str8EndsWithInsensitive                                (DN_Str8 string, DN_Str8 prefix);
-DN_API bool                     DN_Str8HasChar                                            (DN_Str8 string, char ch);
+DN_API DN_Str8x32               DN_Str8x32FromU64                                                    (DN_U64 val, char seperator);
+DN_API DN_Str8IsResult          DN_Str8Is                                                            (DN_Str8 string, DN_Str8IsFlags flags);
+DN_API char *                   DN_Str8End                                                           (DN_Str8 string);
+DN_API DN_Str8                  DN_Str8Subset                                                        (DN_Str8 string, DN_USize offset, DN_USize count);
+DN_API DN_Str8                  DN_Str8Advance                                                       (DN_Str8 string, DN_USize amount);
+DN_API DN_Str8                  DN_Str8NextLine                                                      (DN_Str8 string);
+DN_API DN_Str8BSplitResult      DN_Str8BSplitArray                                                   (DN_Str8 string, DN_Str8 const *find, DN_USize find_size);
+DN_API DN_Str8BSplitResult      DN_Str8BSplit                                                        (DN_Str8 string, DN_Str8 find);
+DN_API DN_Str8BSplitResult      DN_Str8BSplitLastArray                                               (DN_Str8 string, DN_Str8 const *find, DN_USize find_size);
+DN_API DN_Str8BSplitResult      DN_Str8BSplitLast                                                    (DN_Str8 string, DN_Str8 find);
+DN_API DN_USize                 DN_Str8Split                                                         (DN_Str8 string, DN_Str8 delimiter, DN_Str8 *splits, DN_USize splits_count, DN_Str8SplitFlags mode);
+DN_API DN_Str8SplitResult       DN_Str8SplitArena                                                    (DN_Str8 string, DN_Str8 delimiter, DN_Str8SplitFlags mode, DN_Arena *arena);
+DN_API DN_Str8FindResult        DN_Str8FindStr8Array                                                 (DN_Str8 string, DN_Str8 const *find, DN_USize find_size, DN_Str8EqCase eq_case);
+DN_API DN_Str8FindResult        DN_Str8FindStr8                                                      (DN_Str8 string, DN_Str8 find, DN_Str8EqCase eq_case);
+DN_API DN_Str8FindResult        DN_Str8Find                                                          (DN_Str8 string, DN_Str8FindFlag flags);
+DN_API DN_Str8                  DN_Str8Segment                                                       (DN_Arena *arena, DN_Str8 src, DN_USize segment_size, char segment_char);
+DN_API DN_Str8                  DN_Str8ReverseSegment                                                (DN_Arena *arena, DN_Str8 src, DN_USize segment_size, char segment_char);
+DN_API bool                     DN_Str8Eq                                                            (DN_Str8 lhs, DN_Str8 rhs, DN_Str8EqCase eq_case);
+DN_API bool                     DN_Str8EqSensitive                                                   (DN_Str8 lhs, DN_Str8 rhs);
+DN_API bool                     DN_Str8EqInsensitive                                                 (DN_Str8 lhs, DN_Str8 rhs);
+DN_API bool                     DN_Str8StartsWith                                                    (DN_Str8 string, DN_Str8 prefix, DN_Str8EqCase eq_case);
+DN_API bool                     DN_Str8StartsWithSensitive                                           (DN_Str8 string, DN_Str8 prefix);
+DN_API bool                     DN_Str8StartsWithInsensitive                                         (DN_Str8 string, DN_Str8 prefix);
+DN_API bool                     DN_Str8EndsWith                                                      (DN_Str8 string, DN_Str8 prefix, DN_Str8EqCase eq_case);
+DN_API bool                     DN_Str8EndsWithSensitive                                             (DN_Str8 string, DN_Str8 prefix);
+DN_API bool                     DN_Str8EndsWithInsensitive                                           (DN_Str8 string, DN_Str8 prefix);
+DN_API bool                     DN_Str8HasChar                                                       (DN_Str8 string, char ch);
 
-DN_API DN_Str8                  DN_Str8TrimPrefix                                         (DN_Str8 string, DN_Str8 prefix, DN_Str8EqCase eq_case);
-DN_API DN_Str8                  DN_Str8TrimPrefixSensitive                                (DN_Str8 string, DN_Str8 prefix);
-DN_API DN_Str8                  DN_Str8TrimPrefixInsensitive                              (DN_Str8 string, DN_Str8 prefix);
-DN_API DN_Str8                  DN_Str8TrimHexPrefix                                      (DN_Str8 string);
-DN_API DN_Str8                  DN_Str8TrimSuffix                                         (DN_Str8 string, DN_Str8 suffix, DN_Str8EqCase eq_case);
-DN_API DN_Str8                  DN_Str8TrimSuffixSensitive                                (DN_Str8 string, DN_Str8 suffix);
-DN_API DN_Str8                  DN_Str8TrimSuffixInsensitive                              (DN_Str8 string, DN_Str8 suffix);
-DN_API DN_Str8                  DN_Str8TrimAround                                         (DN_Str8 string, DN_Str8 trim_string, DN_Str8EqCase eq_case);
-DN_API DN_Str8                  DN_Str8TrimAroundSensitive                                (DN_Str8 string, DN_Str8 trim_string);
-DN_API DN_Str8                  DN_Str8TrimAroundInsensitive                              (DN_Str8 string, DN_Str8 trim_string);
-DN_API DN_Str8                  DN_Str8TrimHeadWhitespace                                 (DN_Str8 string);
-DN_API DN_Str8                  DN_Str8TrimTailWhitespace                                 (DN_Str8 string);
-DN_API DN_Str8                  DN_Str8TrimWhitespaceAround                               (DN_Str8 string);
-DN_API DN_Str8                  DN_Str8TrimByteOrderMark                                  (DN_Str8 string);
+DN_API DN_Str8                  DN_Str8TrimPrefix                                                    (DN_Str8 string, DN_Str8 prefix, DN_Str8EqCase eq_case);
+DN_API DN_Str8                  DN_Str8TrimPrefixSensitive                                           (DN_Str8 string, DN_Str8 prefix);
+DN_API DN_Str8                  DN_Str8TrimPrefixInsensitive                                         (DN_Str8 string, DN_Str8 prefix);
+DN_API DN_Str8                  DN_Str8TrimHexPrefix                                                 (DN_Str8 string);
+DN_API DN_Str8                  DN_Str8TrimSuffix                                                    (DN_Str8 string, DN_Str8 suffix, DN_Str8EqCase eq_case);
+DN_API DN_Str8                  DN_Str8TrimSuffixSensitive                                           (DN_Str8 string, DN_Str8 suffix);
+DN_API DN_Str8                  DN_Str8TrimSuffixInsensitive                                         (DN_Str8 string, DN_Str8 suffix);
+DN_API DN_Str8                  DN_Str8TrimAround                                                    (DN_Str8 string, DN_Str8 trim_string, DN_Str8EqCase eq_case);
+DN_API DN_Str8                  DN_Str8TrimAroundSensitive                                           (DN_Str8 string, DN_Str8 trim_string);
+DN_API DN_Str8                  DN_Str8TrimAroundInsensitive                                         (DN_Str8 string, DN_Str8 trim_string);
+DN_API DN_Str8                  DN_Str8TrimHeadWhitespace                                            (DN_Str8 string);
+DN_API DN_Str8                  DN_Str8TrimTailWhitespace                                            (DN_Str8 string);
+DN_API DN_Str8                  DN_Str8TrimWhitespaceAround                                          (DN_Str8 string);
+DN_API DN_Str8                  DN_Str8TrimByteOrderMark                                             (DN_Str8 string);
 
-DN_API DN_Str8                  DN_Str8FileNameFromPath                                   (DN_Str8 path);
-DN_API DN_Str8                  DN_Str8FileNameNoExtension                                (DN_Str8 path);
-DN_API DN_Str8                  DN_Str8FilePathNoExtension                                (DN_Str8 path);
-DN_API DN_Str8                  DN_Str8FileExtension                                      (DN_Str8 path);
-DN_API DN_Str8                  DN_Str8FileDirectoryFromPath                              (DN_Str8 path);
-DN_API DN_Str8                  DN_Str8AppendF                                            (DN_Arena *arena, DN_Str8 string, char const *fmt, ...);
-DN_API DN_Str8                  DN_Str8AppendFV                                           (DN_Arena *arena, DN_Str8 string, char const *fmt, va_list args);
-DN_API DN_Str8                  DN_Str8FillF                                              (DN_Arena *arena, DN_USize count, char const *fmt, ...);
-DN_API DN_Str8                  DN_Str8FillFV                                             (DN_Arena *arena, DN_USize count, char const *fmt, va_list args);
-DN_API void                     DN_Str8Remove                                             (DN_Str8 *string, DN_USize offset, DN_USize count);
-DN_API DN_Str8                  DN_Str8TruncateArena                                      (DN_Str8 string, DN_USize max_count, DN_Str8 truncator, DN_Arena *arena);
-DN_API DN_Str8TruncResult       DN_Str8TruncMiddlePtr                                     (DN_Str8 str8, DN_USize side_size, DN_Str8 truncator, char *dest, DN_USize dest_max);
-DN_API DN_Str8TruncResult       DN_Str8TruncMiddle                                        (DN_Str8 str8, DN_USize side_size, DN_Str8 truncator, DN_Arena *arena);
-DN_API DN_Str8                  DN_Str8Lower                                              (DN_Str8 string, DN_Arena *arena);
-DN_API DN_Str8                  DN_Str8Upper                                              (DN_Str8 string, DN_Arena *arena);
-DN_API DN_Str8                  DN_Str8Replace                                            (DN_Str8 string, DN_Str8 find, DN_Str8 replace, DN_USize start_index, DN_Arena *arena, DN_Str8EqCase eq_case);
-DN_API DN_Str8                  DN_Str8ReplaceSensitive                                   (DN_Str8 string, DN_Str8 find, DN_Str8 replace, DN_USize start_index, DN_Arena *arena);
-DN_API DN_Str8                  DN_Str8ReplaceInsensitive                                 (DN_Str8 string, DN_Str8 find, DN_Str8 replace, DN_USize start_index, DN_Arena *arena);
-DN_API DN_Str8                  DN_Str8PadNewLinesAllocator                               (DN_Str8 string, DN_Str8 pad_string, DN_Allocator allocator);
-DN_API DN_Str8                  DN_Str8PadNewLinesArena                                   (DN_Str8 string, DN_Str8 pad_string, DN_Arena *arena);
-DN_API DN_Str8                  DN_Str8LineBreakAllocator                                 (DN_Str8 src, DN_USize desired_width, DN_Str8 delimiter, DN_Str8LineBreakMode mode, DN_Allocator allocator);
-DN_API DN_Str8                  DN_Str8LineBreakArena                                     (DN_Str8 src, DN_USize desired_width, DN_Str8 delimiter, DN_Str8LineBreakMode mode, DN_Arena *arena);
-DN_API DN_Str8                  DN_Str8Table                                              (DN_Str8 const* rows, DN_USize num_rows, DN_USize num_cols, DN_Str8TableFlags flags, DN_Arena *arena);
+DN_API DN_Str8                  DN_Str8FileNameFromPath                                              (DN_Str8 path);
+DN_API DN_Str8                  DN_Str8FileNameNoExtension                                           (DN_Str8 path);
+DN_API DN_Str8                  DN_Str8FilePathNoExtension                                           (DN_Str8 path);
+DN_API DN_Str8                  DN_Str8FileExtension                                                 (DN_Str8 path);
+DN_API DN_Str8                  DN_Str8FileDirectoryFromPath                                         (DN_Str8 path);
+DN_API DN_Str8                  DN_Str8AppendF                                                       (DN_Arena *arena, DN_Str8 string, char const *fmt, ...);
+DN_API DN_Str8                  DN_Str8AppendFV                                                      (DN_Arena *arena, DN_Str8 string, char const *fmt, va_list args);
+DN_API DN_Str8                  DN_Str8FillF                                                         (DN_Arena *arena, DN_USize count, char const *fmt, ...);
+DN_API DN_Str8                  DN_Str8FillFV                                                        (DN_Arena *arena, DN_USize count, char const *fmt, va_list args);
+DN_API void                     DN_Str8Remove                                                        (DN_Str8 *string, DN_USize offset, DN_USize count);
+DN_API DN_Str8                  DN_Str8TruncateArena                                                 (DN_Str8 string, DN_USize max_count, DN_Str8 truncator, DN_Arena *arena);
+DN_API DN_Str8TruncResult       DN_Str8TruncMiddlePtr                                                (DN_Str8 str8, DN_USize side_size, DN_Str8 truncator, char *dest, DN_USize dest_max);
+DN_API DN_Str8TruncResult       DN_Str8TruncMiddle                                                   (DN_Str8 str8, DN_USize side_size, DN_Str8 truncator, DN_Arena *arena);
+DN_API DN_Str8                  DN_Str8Lower                                                         (DN_Str8 string, DN_Arena *arena);
+DN_API DN_Str8                  DN_Str8Upper                                                         (DN_Str8 string, DN_Arena *arena);
+DN_API DN_Str8                  DN_Str8Replace                                                       (DN_Str8 string, DN_Str8 find, DN_Str8 replace, DN_USize start_index, DN_Arena *arena, DN_Str8EqCase eq_case);
+DN_API DN_Str8                  DN_Str8ReplaceSensitive                                              (DN_Str8 string, DN_Str8 find, DN_Str8 replace, DN_USize start_index, DN_Arena *arena);
+DN_API DN_Str8                  DN_Str8ReplaceInsensitive                                            (DN_Str8 string, DN_Str8 find, DN_Str8 replace, DN_USize start_index, DN_Arena *arena);
+DN_API DN_Str8                  DN_Str8PadNewLinesAllocator                                          (DN_Str8 string, DN_Str8 pad_string, DN_Allocator allocator);
+DN_API DN_Str8                  DN_Str8PadNewLinesArena                                              (DN_Str8 string, DN_Str8 pad_string, DN_Arena *arena);
+DN_API DN_Str8                  DN_Str8LineBreakAllocator                                            (DN_Str8 src, DN_USize desired_width, DN_Str8 delimiter, DN_Str8LineBreakMode mode, DN_Allocator allocator);
+DN_API DN_Str8                  DN_Str8LineBreakArena                                                (DN_Str8 src, DN_USize desired_width, DN_Str8 delimiter, DN_Str8LineBreakMode mode, DN_Arena *arena);
+DN_API DN_Str8                  DN_Str8Table                                                         (DN_Str8 const* rows, DN_USize num_rows, DN_USize num_cols, DN_Str8TableFlags flags, DN_Arena *arena);
 
 #if DN_WITH_STR8_AVX512F
-DN_API DN_Str8FindResult        DN_Str8FindStr8AVX512F                                    (DN_Str8 string, DN_Str8 find);
-DN_API DN_Str8FindResult        DN_Str8FindLastStr8AVX512F                                (DN_Str8 string, DN_Str8 find);
-DN_API DN_Str8BSplitResult      DN_Str8BSplitAVX512F                                      (DN_Str8 string, DN_Str8 find);
-DN_API DN_Str8BSplitResult      DN_Str8BSplitLastAVX512F                                  (DN_Str8 string, DN_Str8 find);
-DN_API DN_USize                 DN_Str8SplitAVX512F                                       (DN_Str8 string, DN_Str8 delimiter, DN_Str8 *splits, DN_USize splits_count, DN_Str8SplitFlags flags);
-DN_API DN_Str8Slice             DN_Str8SplitAllocAVX512F                                  (DN_Arena *arena, DN_Str8 string, DN_Str8 delimiter, DN_Str8SplitFlags flags);
+DN_API DN_Str8FindResult        DN_Str8FindStr8AVX512F                                               (DN_Str8 string, DN_Str8 find);
+DN_API DN_Str8FindResult        DN_Str8FindLastStr8AVX512F                                           (DN_Str8 string, DN_Str8 find);
+DN_API DN_Str8BSplitResult      DN_Str8BSplitAVX512F                                                 (DN_Str8 string, DN_Str8 find);
+DN_API DN_Str8BSplitResult      DN_Str8BSplitLastAVX512F                                             (DN_Str8 string, DN_Str8 find);
+DN_API DN_USize                 DN_Str8SplitAVX512F                                                  (DN_Str8 string, DN_Str8 delimiter, DN_Str8 *splits, DN_USize splits_count, DN_Str8SplitFlags flags);
+DN_API DN_Str8Slice             DN_Str8SplitAllocAVX512F                                             (DN_Arena *arena, DN_Str8 string, DN_Str8 delimiter, DN_Str8SplitFlags flags);
 #endif
 
-DN_API DN_Str8                  DN_Str8SliceRender                                        (DN_Str8Slice array, DN_Str8 seperator, DN_Arena *arena);
-DN_API DN_Str8                  DN_Str8RenderSpaceSep                                     (DN_Str8Slice array, DN_Arena *arena);
-DN_API int                      DN_Str8CompareNatural                                     (DN_Str8 lhs, DN_Str8 rhs, DN_Str8EqCase eq_case);
-DN_API int                      DN_Str8CompareLexicographic                               (DN_Str8 lhs, DN_Str8 rhs, DN_Str8EqCase eq_case);
+DN_API DN_Str8                  DN_Str8SliceRender                                                   (DN_Str8Slice array, DN_Str8 seperator, DN_Arena *arena);
+DN_API DN_Str8                  DN_Str8RenderSpaceSep                                                (DN_Str8Slice array, DN_Arena *arena);
+DN_API int                      DN_Str8CompareNatural                                                (DN_Str8 lhs, DN_Str8 rhs, DN_Str8EqCase eq_case);
+DN_API int                      DN_Str8CompareLexicographic                                          (DN_Str8 lhs, DN_Str8 rhs, DN_Str8EqCase eq_case);
 
-DN_API bool                     DN_Str16Eq                                                (DN_Str16 lhs, DN_Str16 rhs);
-DN_API DN_Str16                 DN_Str16SliceRender                                       (DN_Str16Slice array, DN_Str16 seperator, DN_Arena *arena);
-DN_API DN_Str16                 DN_Str16RenderSpaceSep                                    (DN_Str16Slice array, DN_Arena *arena);
+DN_API bool                     DN_Str16Eq                                                           (DN_Str16 lhs, DN_Str16 rhs);
+DN_API DN_Str16                 DN_Str16SliceRender                                                  (DN_Str16Slice array, DN_Str16 seperator, DN_Arena *arena);
+DN_API DN_Str16                 DN_Str16RenderSpaceSep                                               (DN_Str16Slice array, DN_Arena *arena);
 
-DN_API DN_Str8Builder           DN_Str8BuilderFromArena                                   (DN_Arena *arena);
-DN_API DN_Str8Builder           DN_Str8BuilderFromStr8PtrRef                              (DN_Arena *arena, DN_Str8 const *strings, DN_USize count);
-DN_API DN_Str8Builder           DN_Str8BuilderFromStr8PtrCopy                             (DN_Arena *arena, DN_Str8 const *strings, DN_USize count);
-DN_API DN_Str8Builder           DN_Str8BuilderFromBuilder                                 (DN_Arena *arena, DN_Str8Builder const *builder);
-DN_API bool                     DN_Str8BuilderAddArrayRef                                 (DN_Str8Builder *builder, DN_Str8 const *strings, DN_USize count, DN_AddType add);
-DN_API bool                     DN_Str8BuilderAddArrayCopy                                (DN_Str8Builder *builder, DN_Str8 const *strings, DN_USize count, DN_AddType add);
-DN_API bool                     DN_Str8BuilderAddFV                                       (DN_Str8Builder *builder, DN_AddType add, DN_FMT_ATTRIB char const *fmt, va_list args);
-#define                         DN_Str8BuilderAppendArrayRef(builder, strings, size)      DN_Str8BuilderAddArrayRef(builder, strings, size, DN_AddType_Append)
-#define                         DN_Str8BuilderAppendArrayCopy(builder, strings, size)     DN_Str8BuilderAddArrayCopy(builder, strings, size, DN_AddType_Append)
-#define                         DN_Str8BuilderAppendSliceRef(builder, slice)              DN_Str8BuilderAddArrayRef(builder, slice.data, slice.count, DN_AddType_Append)
-#define                         DN_Str8BuilderAppendSliceCopy(builder, slice)             DN_Str8BuilderAddArrayCopy(builder, slice.data, slice.count, DN_AddType_Append)
-DN_API bool                     DN_Str8BuilderAppendRef                                   (DN_Str8Builder *builder, DN_Str8 string);
-DN_API bool                     DN_Str8BuilderAppendCopy                                  (DN_Str8Builder *builder, DN_Str8 string);
-#define                         DN_Str8BuilderAppendFV(builder, fmt, args)                DN_Str8BuilderAddFV(builder, DN_AddType_Append, fmt, args)
-DN_API bool                     DN_Str8BuilderAppendF                                     (DN_Str8Builder *builder, DN_FMT_ATTRIB char const *fmt, ...);
-DN_API bool                     DN_Str8BuilderAppendBytesRef                              (DN_Str8Builder *builder, void const *ptr, DN_USize count);
-DN_API bool                     DN_Str8BuilderAppendBytesCopy                             (DN_Str8Builder *builder, void const *ptr, DN_USize count);
-DN_API bool                     DN_Str8BuilderAppendBuilderRef                            (DN_Str8Builder *dest, DN_Str8Builder const *src);
-DN_API bool                     DN_Str8BuilderAppendBuilderCopy                           (DN_Str8Builder *dest, DN_Str8Builder const *src);
-#define                         DN_Str8BuilderPrependArrayRef(builder, strings, size)     DN_Str8BuilderAddArrayRef(builder, strings, size, DN_AddType_Prepend)
-#define                         DN_Str8BuilderPrependArrayCopy(builder, strings, size)    DN_Str8BuilderAddArrayCopy(builder, strings, size, DN_AddType_Prepend)
-#define                         DN_Str8BuilderPrependSliceRef(builder, slice)             DN_Str8BuilderAddArrayRef(builder, slice.data, slice.count, DN_AddType_Prepend)
-#define                         DN_Str8BuilderPrependSliceCopy(builder, slice)            DN_Str8BuilderAddArrayCopy(builder, slice.data, slice.count, DN_AddType_Prepend)
-DN_API bool                     DN_Str8BuilderPrependRef                                  (DN_Str8Builder *builder, DN_Str8 string);
-DN_API bool                     DN_Str8BuilderPrependCopy                                 (DN_Str8Builder *builder, DN_Str8 string);
-#define                         DN_Str8BuilderPrependFV(builder, fmt, args)               DN_Str8BuilderAddFV(builder, DN_AddType_Prepend, fmt, args)
-DN_API bool                     DN_Str8BuilderPrependF                                    (DN_Str8Builder *builder, DN_FMT_ATTRIB char const *fmt, ...);
-DN_API bool                     DN_Str8BuilderErase                                       (DN_Str8Builder *builder, DN_Str8 string);
-DN_API DN_Str8                  DN_Str8FromStr8BuilderAllocator                           (DN_Str8Builder const *builder, DN_Allocator allocator);
-DN_API DN_Str8                  DN_Str8FromStr8BuilderArena                               (DN_Str8Builder const *builder, DN_Arena *arena);
-DN_API DN_Str8                  DN_Str8FromStr8BuilderDelimitAllocator                    (DN_Str8Builder const *builder, DN_Str8 delimiter, DN_Allocator allocator);
-DN_API DN_Str8                  DN_Str8FromStr8BuilderDelimitArena                        (DN_Str8Builder const *builder, DN_Str8 delimiter, DN_Arena *arena);
+DN_API DN_Str8Builder           DN_Str8BuilderFromArena                                              (DN_Arena *arena);
+DN_API DN_Str8Builder           DN_Str8BuilderFromStr8PtrRef                                         (DN_Arena *arena, DN_Str8 const *strings, DN_USize count);
+DN_API DN_Str8Builder           DN_Str8BuilderFromStr8PtrCopy                                        (DN_Arena *arena, DN_Str8 const *strings, DN_USize count);
+DN_API DN_Str8Builder           DN_Str8BuilderFromBuilder                                            (DN_Arena *arena, DN_Str8Builder const *builder);
+DN_API bool                     DN_Str8BuilderAddArrayRef                                            (DN_Str8Builder *builder, DN_Str8 const *strings, DN_USize count, DN_AddType add);
+DN_API bool                     DN_Str8BuilderAddArrayCopy                                           (DN_Str8Builder *builder, DN_Str8 const *strings, DN_USize count, DN_AddType add);
+DN_API bool                     DN_Str8BuilderAddFV                                                  (DN_Str8Builder *builder, DN_AddType add, DN_FMT_ATTRIB char const *fmt, va_list args);
+#define                         DN_Str8BuilderAppendArrayRef(builder, strings, size)                 DN_Str8BuilderAddArrayRef(builder, strings, size, DN_AddType_Append)
+#define                         DN_Str8BuilderAppendArrayCopy(builder, strings, size)                DN_Str8BuilderAddArrayCopy(builder, strings, size, DN_AddType_Append)
+#define                         DN_Str8BuilderAppendSliceRef(builder, slice)                         DN_Str8BuilderAddArrayRef(builder, slice.data, slice.count, DN_AddType_Append)
+#define                         DN_Str8BuilderAppendSliceCopy(builder, slice)                        DN_Str8BuilderAddArrayCopy(builder, slice.data, slice.count, DN_AddType_Append)
+DN_API bool                     DN_Str8BuilderAppendRef                                              (DN_Str8Builder *builder, DN_Str8 string);
+DN_API bool                     DN_Str8BuilderAppendCopy                                             (DN_Str8Builder *builder, DN_Str8 string);
+#define                         DN_Str8BuilderAppendFV(builder, fmt, args)                           DN_Str8BuilderAddFV(builder, DN_AddType_Append, fmt, args)
+DN_API bool                     DN_Str8BuilderAppendF                                                (DN_Str8Builder *builder, DN_FMT_ATTRIB char const *fmt, ...);
+DN_API bool                     DN_Str8BuilderAppendBytesRef                                         (DN_Str8Builder *builder, void const *ptr, DN_USize count);
+DN_API bool                     DN_Str8BuilderAppendBytesCopy                                        (DN_Str8Builder *builder, void const *ptr, DN_USize count);
+DN_API bool                     DN_Str8BuilderAppendBuilderRef                                       (DN_Str8Builder *dest, DN_Str8Builder const *src);
+DN_API bool                     DN_Str8BuilderAppendBuilderCopy                                      (DN_Str8Builder *dest, DN_Str8Builder const *src);
+#define                         DN_Str8BuilderPrependArrayRef(builder, strings, size)                DN_Str8BuilderAddArrayRef(builder, strings, size, DN_AddType_Prepend)
+#define                         DN_Str8BuilderPrependArrayCopy(builder, strings, size)               DN_Str8BuilderAddArrayCopy(builder, strings, size, DN_AddType_Prepend)
+#define                         DN_Str8BuilderPrependSliceRef(builder, slice)                        DN_Str8BuilderAddArrayRef(builder, slice.data, slice.count, DN_AddType_Prepend)
+#define                         DN_Str8BuilderPrependSliceCopy(builder, slice)                       DN_Str8BuilderAddArrayCopy(builder, slice.data, slice.count, DN_AddType_Prepend)
+DN_API bool                     DN_Str8BuilderPrependRef                                             (DN_Str8Builder *builder, DN_Str8 string);
+DN_API bool                     DN_Str8BuilderPrependCopy                                            (DN_Str8Builder *builder, DN_Str8 string);
+#define                         DN_Str8BuilderPrependFV(builder, fmt, args)                          DN_Str8BuilderAddFV(builder, DN_AddType_Prepend, fmt, args)
+DN_API bool                     DN_Str8BuilderPrependF                                               (DN_Str8Builder *builder, DN_FMT_ATTRIB char const *fmt, ...);
+DN_API bool                     DN_Str8BuilderErase                                                  (DN_Str8Builder *builder, DN_Str8 string);
+DN_API DN_Str8                  DN_Str8FromStr8BuilderAllocator                                      (DN_Str8Builder const *builder, DN_Allocator allocator);
+DN_API DN_Str8                  DN_Str8FromStr8BuilderArena                                          (DN_Str8Builder const *builder, DN_Arena *arena);
+DN_API DN_Str8                  DN_Str8FromStr8BuilderDelimitAllocator                               (DN_Str8Builder const *builder, DN_Str8 delimiter, DN_Allocator allocator);
+DN_API DN_Str8                  DN_Str8FromStr8BuilderDelimitArena                                   (DN_Str8Builder const *builder, DN_Str8 delimiter, DN_Arena *arena);
 
-DN_API bool                     DN_PathAddRef                                             (DN_Path *path, DN_Str8 add, DN_Arena *arena);
-DN_API bool                     DN_PathAdd                                                (DN_Path *path, DN_Str8 add, DN_Arena *arena);
-DN_API bool                     DN_PathAddF                                               (DN_Path *path, DN_FMT_ATTRIB char const *fmt, ...);
-DN_API bool                     DN_PathPop                                                (DN_Path *path);
-DN_API DN_Str8                  DN_Str8FromPath                                           (DN_Path const *path, DN_Str8 path_seperator, DN_Allocator allocator);
-DN_API DN_Str8                  DN_Str8FmtPathVArena                                      (DN_Str8 path_seperator, DN_Arena *arena, char const *fmt, va_list args);
-DN_API DN_Str8                  DN_Str8FmtPathArena                                       (DN_Str8 path_seperator, DN_Arena *arena, DN_FMT_ATTRIB char const *fmt, ...);
-DN_API DN_Str8                  DN_Str8FmtPathVPool                                       (DN_Str8 path_seperator, DN_Pool  *pool,  char const *fmt, va_list args);
-DN_API DN_Str8                  DN_Str8FmtPathPool                                        (DN_Str8 path_seperator, DN_Pool  *pool,  DN_FMT_ATTRIB char const *fmt, ...);
-DN_API DN_Str8                  DN_Str8FmtOsPathArena                                     (DN_Arena *arena, DN_FMT_ATTRIB char const *fmt, ...);
-DN_API DN_Str8                  DN_Str8FmtOsPathPool                                      (DN_Pool  *pool,  DN_FMT_ATTRIB char const *fmt, ...);
+DN_API bool                     DN_PathAddRef                                                        (DN_Path *path, DN_Str8 add, DN_Arena *arena);
+DN_API bool                     DN_PathAdd                                                           (DN_Path *path, DN_Str8 add, DN_Arena *arena);
+DN_API bool                     DN_PathAddF                                                          (DN_Path *path, DN_FMT_ATTRIB char const *fmt, ...);
+DN_API bool                     DN_PathPop                                                           (DN_Path *path);
+DN_API DN_Str8Path              DN_Str8PathFromPath                                                  (DN_Path const *path, DN_Str8 path_seperator, DN_Allocator allocator);
+DN_API DN_Str8Path              DN_Str8PathFmtVArena                                                 (DN_Str8 path_seperator, DN_Arena *arena, char const *fmt, va_list args);
+DN_API DN_Str8Path              DN_Str8PathFmtArena                                                  (DN_Str8 path_seperator, DN_Arena *arena, DN_FMT_ATTRIB char const *fmt, ...);
+DN_API DN_Str8Path              DN_Str8PathFmtVPool                                                  (DN_Str8 path_seperator, DN_Pool  *pool,  char const *fmt, va_list args);
+DN_API DN_Str8Path              DN_Str8PathFmtPool                                                   (DN_Str8 path_seperator, DN_Pool  *pool,  DN_FMT_ATTRIB char const *fmt, ...);
+DN_API DN_Str8Path              DN_Str8PathFmtOsArena                                                (DN_Arena *arena, DN_FMT_ATTRIB char const *fmt, ...);
+DN_API DN_Str8Path              DN_Str8PathFmtOsPool                                                 (DN_Pool  *pool,  DN_FMT_ATTRIB char const *fmt, ...);
 
-DN_API DN_USize                 DN_Utf8FromUtf32                                          (DN_U8 utf8[4], DN_U32 codepoint);
-DN_API bool                     DN_Utf32IsAlphabet                                        (DN_U32 codepoint);
-DN_API bool                     DN_Utf32IsDigit                                           (DN_U32 codepoint);
-DN_API bool                     DN_Utf32IsAlphaNum                                        (DN_U32 codepoint);
-DN_API bool                     DN_Utf32IsWhitespace                                      (DN_U32 codepoint);
-DN_API bool                     DN_Utf32IsHex                                             (DN_U32 codepoint);
-DN_API bool                     DN_Utf32IsWordCharacter                                   (DN_U32 codepoint);
-DN_API DN_U32                   DN_Utf32ToLower                                           (DN_U32 codepoint);
-DN_API DN_U32                   DN_Utf32ToUpper                                           (DN_U32 codepoint);
-DN_API DN_USize                 DN_Utf32FromUtf16                                         (DN_U16 utf16[2], DN_U32 codepoint);
-DN_API DN_Utf32FromResult       DN_Utf32FromUtf8Stream                                    (DN_Str8 stream);
-DN_API bool                     DN_Utf32FromUtf8Iterate                                   (DN_Utf32FromUtf8Iterator *it, DN_Utf32IterateDir dir, DN_Str8 utf8);
-DN_API DN_USize                 DN_Utf32CodepointCountFromUtf8                            (DN_Str8 str, DN_CodepointCountFlags flags);
+DN_API DN_USize                 DN_Utf8FromUtf32                                                     (DN_U8 utf8[4], DN_U32 codepoint);
+DN_API bool                     DN_Utf32IsAlphabet                                                   (DN_U32 codepoint);
+DN_API bool                     DN_Utf32IsDigit                                                      (DN_U32 codepoint);
+DN_API bool                     DN_Utf32IsAlphaNum                                                   (DN_U32 codepoint);
+DN_API bool                     DN_Utf32IsWhitespace                                                 (DN_U32 codepoint);
+DN_API bool                     DN_Utf32IsHex                                                        (DN_U32 codepoint);
+DN_API bool                     DN_Utf32IsWordCharacter                                              (DN_U32 codepoint);
+DN_API DN_U32                   DN_Utf32ToLower                                                      (DN_U32 codepoint);
+DN_API DN_U32                   DN_Utf32ToUpper                                                      (DN_U32 codepoint);
+DN_API DN_USize                 DN_Utf32FromUtf16                                                    (DN_U16 utf16[2], DN_U32 codepoint);
+DN_API DN_Utf32FromResult       DN_Utf32FromUtf8Stream                                               (DN_Str8 stream);
+DN_API bool                     DN_Utf32FromUtf8Iterate                                              (DN_Utf32FromUtf8Iterator *it, DN_Utf32IterateDir dir, DN_Str8 utf8);
+DN_API DN_USize                 DN_Utf32CodepointCountFromUtf8                                       (DN_Str8 str, DN_CodepointCountFlags flags);
 
-DN_API DN_U8                    DN_U8FromHexNibble                                        (char hex);
-DN_API DN_NibbleFromU8Result    DN_NibbleFromU8                                           (DN_U8 u8);
+DN_API DN_U8                    DN_U8FromHexNibble                                                   (char hex);
+DN_API DN_NibbleFromU8Result    DN_NibbleFromU8                                                      (DN_U8 u8);
 
-DN_API DN_USize                 DN_PtrBytesFromStr8Hex                                    (DN_Str8 hex, void *dest, DN_USize dest_count);
-DN_API DN_USize                 DN_PtrBytesFromPtrHex                                     (char const *hex, DN_USize hex_count, void *dest, DN_USize dest_count);
-DN_API DN_Str8                  DN_Str8BytesFromStr8HexArena                              (DN_Str8 hex, DN_Arena *arena);
-DN_API DN_Str8                  DN_Str8BytesFromPtrHexArena                               (char const *hex, DN_USize hex_count, DN_Arena *arena);
-DN_API DN_Str8                  DN_Str8BytesFromPtrHexPool                                (char const *hex, DN_USize hex_count, DN_Pool *pool);
-DN_API DN_U8x16                 DN_U8x16FromPtrHex32                                      (char const *hex, DN_USize hex_count);
-DN_API DN_U8x32                 DN_U8x32FromPtrHex64                                      (char const *hex, DN_USize hex_count);
+DN_API DN_USize                 DN_PtrBytesFromStr8Hex                                               (DN_Str8 hex, void *dest, DN_USize dest_count);
+DN_API DN_USize                 DN_PtrBytesFromPtrHex                                                (char const *hex, DN_USize hex_count, void *dest, DN_USize dest_count);
+DN_API DN_Str8                  DN_Str8BytesFromStr8HexArena                                         (DN_Str8 hex, DN_Arena *arena);
+DN_API DN_Str8                  DN_Str8BytesFromPtrHexArena                                          (char const *hex, DN_USize hex_count, DN_Arena *arena);
+DN_API DN_Str8                  DN_Str8BytesFromPtrHexPool                                           (char const *hex, DN_USize hex_count, DN_Pool *pool);
+DN_API DN_U8x16                 DN_U8x16FromPtrHex32                                                 (char const *hex, DN_USize hex_count);
+DN_API DN_U8x32                 DN_U8x32FromPtrHex64                                                 (char const *hex, DN_USize hex_count);
 
-DN_API DN_HexU64                DN_HexU64FromU64                                          (DN_U64 value, DN_HexFromU64Type type);
-DN_API DN_USize                 DN_PtrHexFromPtrBytes                                     (void const *bytes, DN_USize bytes_count, void *hex, DN_USize hex_count, DN_TrimLeadingZero trim_leading_z);
-DN_API DN_USize                 DN_PtrHexFromStr8Bytes                                    (DN_Str8 bytes, void *hex, DN_USize hex_count, DN_TrimLeadingZero trim_leading_z);
-DN_API DN_Str8                  DN_Str8HexFromPtrBytesArena                               (void const *bytes, DN_USize bytes_count, DN_Arena *arena, DN_TrimLeadingZero trim_leading_z);
-DN_API DN_Str8                  DN_Str8HexFromStr8BytesArena                              (DN_Str8 bytes, DN_Arena *arena, DN_TrimLeadingZero trim_leading_z);
-DN_API DN_Hex32                 DN_Hex32FromPtrBytes16                                    (void const *bytes, DN_USize bytes_count, DN_TrimLeadingZero trim_leading_z);
-DN_API DN_Hex64                 DN_Hex64FromPtrBytes32                                    (void const *bytes, DN_USize bytes_count, DN_TrimLeadingZero trim_leading_z);
-DN_API DN_Hex64                 DN_Hex64FromU8x32                                         (DN_U8x32 const *value, DN_TrimLeadingZero trim_leading_z);
-DN_API DN_Hex128                DN_Hex128FromPtrBytes64                                   (void const *bytes, DN_USize bytes_count, DN_TrimLeadingZero trim_leading_z);
+DN_API DN_HexU64                DN_HexU64FromU64                                                     (DN_U64 value, DN_HexFromU64Type type);
+DN_API DN_USize                 DN_PtrHexFromPtrBytes                                                (void const *bytes, DN_USize bytes_count, void *hex, DN_USize hex_count, DN_TrimLeadingZero trim_leading_z);
+DN_API DN_USize                 DN_PtrHexFromStr8Bytes                                               (DN_Str8 bytes, void *hex, DN_USize hex_count, DN_TrimLeadingZero trim_leading_z);
+DN_API DN_Str8                  DN_Str8HexFromPtrBytesArena                                          (void const *bytes, DN_USize bytes_count, DN_Arena *arena, DN_TrimLeadingZero trim_leading_z);
+DN_API DN_Str8                  DN_Str8HexFromStr8BytesArena                                         (DN_Str8 bytes, DN_Arena *arena, DN_TrimLeadingZero trim_leading_z);
+DN_API DN_Hex32                 DN_Hex32FromPtrBytes16                                               (void const *bytes, DN_USize bytes_count, DN_TrimLeadingZero trim_leading_z);
+DN_API DN_Hex64                 DN_Hex64FromPtrBytes32                                               (void const *bytes, DN_USize bytes_count, DN_TrimLeadingZero trim_leading_z);
+DN_API DN_Hex64                 DN_Hex64FromU8x32                                                    (DN_U8x32 const *value, DN_TrimLeadingZero trim_leading_z);
+DN_API DN_Hex128                DN_Hex128FromPtrBytes64                                              (void const *bytes, DN_USize bytes_count, DN_TrimLeadingZero trim_leading_z);
 
-DN_API DN_Str8x128              DN_AgeStr8FromMsU64                                       (DN_U64 duration_ms, DN_AgeUnit units);
-DN_API DN_Str8x128              DN_AgeStr8FromSecU64                                      (DN_U64 duration_ms, DN_AgeUnit units);
-DN_API DN_Str8x128              DN_AgeStr8FromSecF64                                      (DN_F64 sec, DN_AgeUnit units);
+DN_API DN_Str8x128              DN_AgeStr8FromMsU64                                                  (DN_U64 duration_ms, DN_AgeUnit units);
+DN_API DN_Str8x128              DN_AgeStr8FromSecU64                                                 (DN_U64 duration_ms, DN_AgeUnit units);
+DN_API DN_Str8x128              DN_AgeStr8FromSecF64                                                 (DN_F64 sec, DN_AgeUnit units);
 
-DN_API int                      DN_IsLeapYear                                             (int year);
-DN_API bool                     DN_DateIsValid                                            (DN_Date date);
-DN_API DN_Date                  DN_DateFromUnixTimeMs                                     (DN_USize unix_ts_ms);
-DN_API DN_U64                   DN_UnixTimeMsFromDate                                     (DN_Date date);
+DN_API int                      DN_IsLeapYear                                                        (int year);
+DN_API bool                     DN_DateIsValid                                                       (DN_Date date);
+DN_API DN_Date                  DN_DateFromUnixTimeMs                                                (DN_USize unix_ts_ms);
+DN_API DN_U64                   DN_UnixTimeMsFromDate                                                (DN_Date date);
 
-DN_API DN_Str8                  DN_Str8FromByteType                                       (DN_ByteType type);
-DN_API DN_ByteCount             DN_ByteCountFromU64                                       (DN_U64 byte_count, DN_ByteType type);
-DN_API DN_Str8x32               DN_Str8x32FromByteCountU64                                (DN_U64 byte_count, DN_ByteType type);
-#define                         DN_Str8x32FromByteCountU64Auto(bytes)                     DN_Str8x32FromByteCountU64(bytes, DN_ByteType_Auto)
+DN_API DN_Str8                  DN_Str8FromByteType                                                  (DN_ByteType type);
+DN_API DN_ByteCount             DN_ByteCountFromU64                                                  (DN_U64 byte_count, DN_ByteType type);
+DN_API DN_Str8x32               DN_Str8x32FromByteCountU64                                           (DN_U64 byte_count, DN_ByteType type);
+#define                         DN_Str8x32FromByteCountU64Auto(bytes)                                DN_Str8x32FromByteCountU64(bytes, DN_ByteType_Auto)
 
 // NOTE: Profiler
 // Overview
@@ -3479,8 +3700,8 @@ DN_API DN_Str8x32               DN_Str8x32FromByteCountU64                      
 // API
 //   DN_ProfilerInit
 //     You can set `tsc_now` to NULL to use the default timer mechanic which relies on
-//     DN_CPUGetTsc() which essentially uses __rdtsc. `tsc_frequency` must however always be
-//     provided, for, DN_CPUGetTsc() you can use `DN_OS_EstimateTscPerSecond()` to calculate the
+//     DN_CpuTscNow() which essentially uses __rdtsc. `tsc_frequency` must however always be
+//     provided, for, DN_CpuTscNow() you can use `DN_OS_EstimateTscPerSecond()` to calculate the
 //     frequency of `__rdtsc`.
 //   DN_ProfilerNewFrame
 //     Always call `DN_ProfilerNewFrame` at-least once using the `Zone` family of functions as it
@@ -3525,12 +3746,7 @@ DN_API DN_V2USize               DN_Profiler2MarkerOffsetFromFrame               
 DN_API DN_Profiler2Marker*      DN_Profiler2MarkerFromFrameIndex                       (DN_Profiler2 *profiler, DN_Profiler2Frame *frame, DN_U32 index);
 
 DN_API void                     DN_QSort_                                              (void *array, DN_USize array_size, DN_USize elem_size, void *user_context, DN_QSortCompareFunc *compare);
-#if defined(__cplusplus)
-template <typename T> void      DN_QSortT                                              (T *array, DN_USize array_size, void *user_context, DN_QSortCompareFunc *compare);
-#define                         DN_QSort(array, array_size, user_context, compare)     DN_QSortT(array, array_size, user_context, compare)
-#else
 #define                         DN_QSort(array, array_size, user_context, compare)     DN_QSort_(array, array_size, sizeof(*array), user_context, compare)
-#endif
 
 DN_API bool                     DN_QSortCompareStr8NaturalAsc                          (void const* lhs, void const *rhs, void *user_context);
 DN_API bool                     DN_QSortCompareStr8NaturalDesc                         (void const* lhs, void const *rhs, void *user_context);
@@ -3612,32 +3828,30 @@ DN_API DN_LogTypeParam          DN_LogTypeParamFromType                         
 
 
 // NOTE: OS primitives that the OS layer can provide for the base layer but is optional.
-#if defined(DN_FREESTANDING)
-#define                        DN_StackTraceFromArena(...) {}
-#define                        DN_StackTraceFromAllocator(...) {}
-#define                        DN_StackTraceIterate(...) false
-#define                        DN_Str8FromStackTraceAllocator(...) DN_Str8Lit("N/A")
-#define                        DN_Str8FromStackTraceArena(...) DN_Str8Lit("N/A")
-#define                        DN_Str8FromStackTraceNowAllocator(...) DN_Str8Lit("N/A")
-#define                        DN_Str8FromStackTraceNowArena(...) DN_Str8Lit("N/A")
-#define                        DN_Str8FromStackTraceNowHeap(...) DN_Str8Lit("N/A")
-#define                        DN_StackTraceGetFrames(...)
-#define                        DN_StackTraceRawFrameToFrame(...)
-#define                        DN_StackTracePrint(...)
-#define                        DN_StackTraceReloadSymbols(...)
+#if DN_WITH_OS
+DN_API DN_StackTrace            DN_StackTraceFromAllocator                              (DN_Allocator allocator, DN_U16 limit);
+DN_API DN_StackTrace            DN_StackTraceFromArena                                  (DN_Arena *arena, DN_U16 limit);
+DN_API bool                     DN_StackTraceIterate                                    (DN_StackTraceIterator *it, DN_StackTrace const *walk);
+DN_API DN_Str8                  DN_Str8FromStackTraceAllocator                          (DN_Allocator allocator, DN_StackTrace const *walk, DN_U16 skip);
+DN_API DN_Str8                  DN_Str8FromStackTraceArena                              (DN_Arena *arena, DN_StackTrace const *walk, DN_U16 skip);
+DN_API DN_Str8                  DN_Str8FromStackTraceNowAllocator                       (DN_Arena *arena, DN_U16 limit, DN_U16 skip);
+DN_API DN_Str8                  DN_Str8FromStackTraceNowArena                           (DN_Arena *arena, DN_U16 limit, DN_U16 skip);
+DN_API DN_StackTraceFrameSlice  DN_StackTraceGetFrames                                  (DN_Arena *arena, DN_U16 limit);
+DN_API DN_StackTraceFrame       DN_StackTraceFrameFromRawFrame                          (DN_Arena *arena, DN_StackTraceRawFrame raw_frame);
+DN_API void                     DN_StackTracePrint                                      (DN_U16 limit);
+DN_API void                     DN_StackTraceReloadSymbols                              ();
 #else
-DN_API DN_StackTrace           DN_StackTraceFromArena                                  (DN_Arena *arena, DN_U16 limit);
-DN_API DN_StackTrace           DN_StackTraceFromAllocator                              (DN_Allocator allocator, DN_U16 limit);
-DN_API bool                    DN_StackTraceIterate                                    (DN_StackTraceIterator *it, DN_StackTrace const *walk);
-DN_API DN_Str8                 DN_Str8FromStackTraceAllocator                          (DN_Allocator allocator, DN_StackTrace const *walk, DN_U16 skip);
-DN_API DN_Str8                 DN_Str8FromStackTraceArena                              (DN_Arena *arena, DN_StackTrace const *walk, DN_U16 skip);
-DN_API DN_Str8                 DN_Str8FromStackTraceNowAllocator                       (DN_Arena *arena, DN_U16 limit, DN_U16 skip);
-DN_API DN_Str8                 DN_Str8FromStackTraceNowArena                           (DN_Arena *arena, DN_U16 limit, DN_U16 skip);
-DN_API DN_Str8                 DN_Str8FromStackTraceNowHeap                            (DN_U16 limit, DN_U16 skip);
-DN_API DN_StackTraceFrameSlice DN_StackTraceGetFrames                                  (DN_Arena *arena, DN_U16 limit);
-DN_API DN_StackTraceFrame      DN_StackTraceRawFrameToFrame                            (DN_Arena *arena, DN_StackTraceRawFrame raw_frame);
-DN_API void                    DN_StackTracePrint                                      (DN_U16 limit);
-DN_API void                    DN_StackTraceReloadSymbols                              ();
+#define                         DN_StackTraceFromAllocator(...)        {}
+#define                         DN_StackTraceFromArena(...)            {}
+#define                         DN_StackTraceIterate(...)              false
+#define                         DN_Str8FromStackTraceAllocator(...)    {}
+#define                         DN_Str8FromStackTraceArena(...)        {}
+#define                         DN_Str8FromStackTraceNowAllocator(...) {}
+#define                         DN_Str8FromStackTraceNowArena(...)     {}
+#define                         DN_StackTraceGetFrames(...)            {}
+#define                         DN_StackTraceFrameFromRawFrame(...)    {}
+#define                         DN_StackTracePrint(...)
+#define                         DN_StackTraceReloadSymbols(...)
 #endif
 
 DN_API DN_F32                  DN_F32Lerp                                              (DN_F32 a, DN_F32 t, DN_F32 b);
@@ -3830,6 +4044,9 @@ DN_API DN_V3F32                DN_V3F32Normalise                                
 #define                        DN_V4F32FromV3And1N(xyz, w)                             DN_Literal(DN_V4F32){{(xyz).x,     (xyz).y,     (xyz).z,     (w)}}
 #define                        DN_V4F32FromRgba255ToRgba01(r, g, b, a)                 DN_Literal(DN_V4F32){{r / 255.f, g / 255.f, b / 255.f, a / 255.f}}
 #define                        DN_V4F32FromRgb255ToRgba01(r, g, b)                     DN_Literal(DN_V4F32){{r / 255.f, g / 255.f, b / 255.f,       1.f}}
+
+#define                        DN_V4F32Zero                                            DN_V4F32From1N(0)
+#define                        DN_V4F32One                                             DN_V4F32From1N(1)
 
 DN_API DN_V4F32                DN_V4F32Lerp                                            (DN_V4F32 lhs, DN_F32 t01, DN_V4F32 rhs);
 DN_API bool                    DN_V4F32Rgba01IsValid                                   (DN_V4F32 rgba01);
@@ -4285,129 +4502,160 @@ DN_API DN_RaycastV2            DN_RaycastLineIntersectV2                        
 //         MyStruct *item = DN_IArrayMake(&my_array, DN_ZMem_No);
 //
 #if defined(__cplusplus)
-  #define DN_PArrayFind(ptr, size, ptr_find, eq_func)                              DN_TArrayFind(ptr, size, ptr_find, eq_func)
-  #define DN_PArrayFindMemEq(ptr, size, ptr_find)                                  DN_TArrayFindMemEq(ptr, size, ptr_find)
-  #define DN_PArrayResizePool(ptr, ptr_size, ptr_max, pool, new_max)               DN_TArrayResizePool(&(ptr), ptr_size, ptr_max, pool, new_max)
-  #define DN_PArrayResizeArena(ptr, ptr_size, ptr_max, arena, new_max)             DN_TArrayResizeArena(&(ptr), ptr_size, ptr_max, arena, new_max)
-  #define DN_PArrayReservePool(ptr, ptr_max, pool, new_max)                        DN_TArrayReservePool(&(ptr), ptr_max, pool, new_max)
-  #define DN_PArrayReserveArena(ptr, ptr_max, arena, new_max)                      DN_TArrayReserveArena(&(ptr), ptr_max, arena, new_max)
-  #define DN_PArrayPreparePool(ptr, size, ptr_max, pool, add_count)                DN_TArrayPreparePool(&(ptr), size, ptr_max, pool, add_count)
-  #define DN_PArrayPrepareArena(ptr, size, ptr_max, arena, add_count)              DN_TArrayPrepareArena(&(ptr), size, ptr_max, arena, add_count)
-  #define DN_PArrayCopyPtrPool(dest, src, count_, pool)                            DN_TArrayCopyPtrPool(&(dest), src, count_, pool)
-  #define DN_PArrayCopyPtrPoolAssert(dest, src, count_, pool)                      DN_TArrayCopyPtrPoolAssert(&(dest), src, count_, pool, DN_CallSiteNow)
-  #define DN_PArrayCopyPtrArena(dest, src, count_, arena)                          DN_TArrayCopyPtrArena(&(dest), src, count_, arena)
-  #define DN_PArrayCopyPtrArenaAssert(dest, src, count_, arena)                    DN_TArrayCopyPtrArenaAssert(&(dest), src, count_, arena, DN_CallSiteNow)
+  #define                                 DN_PArrayFind(ptr, size, ptr_find, eq_func)                              DN_TArrayFind(ptr, size, ptr_find, eq_func)
+  #define                                 DN_PArrayFindMemEq(ptr, size, ptr_find)                                  DN_TArrayFindMemEq(ptr, size, ptr_find)
+  #define                                 DN_PArrayResizePool(ptr, ptr_size, ptr_max, pool, new_max)               DN_TArrayResizeAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromPool(pool), new_max)
+  #define                                 DN_PArrayResizeArena(ptr, ptr_size, ptr_max, arena, new_max)             DN_TArrayResizeAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromArena(arena), new_max)
+  #define                                 DN_PArrayReservePool(ptr, ptr_max, pool, new_max)                        DN_TArrayReserveAllocator(&(ptr), ptr_max, DN_AllocatorFromPool(pool), new_max)
+  #define                                 DN_PArrayReserveArena(ptr, ptr_max, arena, new_max)                      DN_TArrayReserveAllocator(&(ptr), ptr_max, DN_AllocatorFromArena(arena), new_max)
+  #define                                 DN_PArrayPreparePool(ptr, size, ptr_max, pool, add_count)                DN_TArrayPrepareAllocator(&(ptr), size, ptr_max, DN_AllocatorFromPool(pool), add_count)
+  #define                                 DN_PArrayPrepareArena(ptr, size, ptr_max, arena, add_count)              DN_TArrayPrepareAllocator(&(ptr), size, ptr_max, DN_AllocatorFromArena(arena), add_count)
+  #define                                 DN_PArrayCopyPtrPool(dest, src, count_, pool)                            DN_TArrayCopyPtrAllocator(&(dest), src, count_, DN_AllocatorFromPool(pool))
+  #define                                 DN_PArrayCopyPtrPoolAssert(dest, src, count_, pool)                      DN_TArrayCopyPtrAllocatorAssert(&(dest), src, count_, DN_AllocatorFromPool(pool), DN_CallSiteNow)
+  #define                                 DN_PArrayCopyPtrArena(dest, src, count_, arena)                          DN_TArrayCopyPtrAllocator(&(dest), src, count_, DN_AllocatorFromArena(arena))
+  #define                                 DN_PArrayCopyPtrArenaAssert(dest, src, count_, arena)                    DN_TArrayCopyPtrAllocatorAssert(&(dest), src, count_, DN_AllocatorFromArena(arena), DN_CallSiteNow)
 
-  #define DN_PArrayMakeArray(ptr, ptr_size, max, count, z_mem)                     DN_TArrayMakeArray(ptr, ptr_size, max, count, z_mem)
-  #define DN_PArrayMakeArrayZ(ptr, ptr_size, max, count)                           DN_TArrayMakeArray(ptr, ptr_size, max, count, DN_ZMem_Yes)
-  #define DN_PArrayMakeArrayNoZ(ptr, ptr_size, max, count)                         DN_TArrayMakeArray(ptr, ptr_size, max, count, DN_ZMem_No)
-  #define DN_PArrayMakeArrayAssert(ptr, ptr_size, max, count, z_mem)               DN_TArrayMakeArrayAssert(ptr, ptr_size, max, count, z_mem, DN_CallSiteNow)
-  #define DN_PArrayMakeArrayAssertZ(ptr, ptr_size, max, count)                     DN_TArrayMakeArrayAssert(ptr, ptr_size, max, count, DN_ZMem_Yes, DN_CallSiteNow)
-  #define DN_PArrayMakeArrayAssertNoZ(ptr, ptr_size, max, count)                   DN_TArrayMakeArrayAssert(ptr, ptr_size, max, count, DN_ZMem_No, DN_CallSiteNow)
-  #define DN_PArrayMakeArrayArena(ptr, ptr_size, ptr_max, arena, count, z_mem)     DN_TArrayMakeArrayArena(&(ptr), ptr_size, ptr_max, arena, count, z_mem)
-  #define DN_PArrayMakeArrayArenaZ(ptr, ptr_size, ptr_max, arena, count)           DN_TArrayMakeArrayArena(&(ptr), ptr_size, ptr_max, arena, count, DN_ZMem_Yes)
-  #define DN_PArrayMakeArrayArenaNoZ(ptr, ptr_size, ptr_max, arena, count)         DN_TArrayMakeArrayArena(&(ptr), ptr_size, ptr_max, arena, count, DN_ZMem_No)
-  #define DN_PArrayMakeArrayPool(ptr, ptr_size, ptr_max, pool, count, z_mem)       DN_TArrayMakeArrayPool(&(ptr), ptr_size, ptr_max, pool, count, z_mem)
-  #define DN_PArrayMakeArrayPoolZ(ptr, ptr_size, ptr_max, pool, count)             DN_TArrayMakeArrayPool(&(ptr), ptr_size, ptr_max, pool, count, DN_ZMem_Yes)
-  #define DN_PArrayMakeArrayPoolNoZ(ptr, ptr_size, ptr_max, pool, count)           DN_TArrayMakeArrayPool(&(ptr), ptr_size, ptr_max, pool, count, DN_ZMem_No)
+  #define                                 DN_PArrayMakeArray(ptr, ptr_size, max, count, z_mem)                     DN_TArrayMakeArray(ptr, ptr_size, max, count, z_mem)
+  #define                                 DN_PArrayMakeArrayZ(ptr, ptr_size, max, count)                           DN_TArrayMakeArray(ptr, ptr_size, max, count, DN_ZMem_Yes)
+  #define                                 DN_PArrayMakeArrayNoZ(ptr, ptr_size, max, count)                         DN_TArrayMakeArray(ptr, ptr_size, max, count, DN_ZMem_No)
+  #define                                 DN_PArrayMakeArrayAssert(ptr, ptr_size, max, count, z_mem)               DN_TArrayMakeArrayAssert(ptr, ptr_size, max, count, z_mem, DN_CallSiteNow)
+  #define                                 DN_PArrayMakeArrayAssertZ(ptr, ptr_size, max, count)                     DN_TArrayMakeArrayAssert(ptr, ptr_size, max, count, DN_ZMem_Yes, DN_CallSiteNow)
+  #define                                 DN_PArrayMakeArrayAssertNoZ(ptr, ptr_size, max, count)                   DN_TArrayMakeArrayAssert(ptr, ptr_size, max, count, DN_ZMem_No, DN_CallSiteNow)
+  #define                                 DN_PArrayMakeArrayArena(ptr, ptr_size, ptr_max, arena, count, z_mem)     DN_TArrayMakeArrayAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromArena(arena), count, z_mem)
+  #define                                 DN_PArrayMakeArrayArenaZ(ptr, ptr_size, ptr_max, arena, count)           DN_TArrayMakeArrayAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromArena(arena), count, DN_ZMem_Yes)
+  #define                                 DN_PArrayMakeArrayArenaNoZ(ptr, ptr_size, ptr_max, arena, count)         DN_TArrayMakeArrayAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromArena(arena), count, DN_ZMem_No)
+  #define                                 DN_PArrayMakeArrayPool(ptr, ptr_size, ptr_max, pool, count, z_mem)       DN_TArrayMakeArrayAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromPool(pool), count, z_mem)
+  #define                                 DN_PArrayMakeArrayPoolZ(ptr, ptr_size, ptr_max, pool, count)             DN_TArrayMakeArrayAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromPool(pool), count, DN_ZMem_Yes)
+  #define                                 DN_PArrayMakeArrayPoolNoZ(ptr, ptr_size, ptr_max, pool, count)           DN_TArrayMakeArrayAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromPool(pool), count, DN_ZMem_No)
 
-  #define DN_PArrayMake(ptr, ptr_size, max, z_mem)                                 DN_TArrayMakeArray(ptr, ptr_size, max, 1, z_mem)
-  #define DN_PArrayMakeZ(ptr, ptr_size, max)                                       DN_TArrayMakeArray(ptr, ptr_size, max, 1, DN_ZMem_Yes)
-  #define DN_PArrayMakeNoZ(ptr, ptr_size, max)                                     DN_TArrayMakeArray(ptr, ptr_size, max, 1, DN_ZMem_No)
-  #define DN_PArrayMakeAssert(ptr, ptr_size, max, z_mem)                           DN_TArrayMakeArrayAssert(ptr, ptr_size, max, 1, z_mem, DN_CallSiteNow)
-  #define DN_PArrayMakeAssertZ(ptr, ptr_size, max)                                 DN_TArrayMakeArrayAssert(ptr, ptr_size, max, 1, DN_ZMem_Yes, DN_CallSiteNow)
-  #define DN_PArrayMakeAssertNoZ(ptr, ptr_size, max)                               DN_TArrayMakeArrayAssert(ptr, ptr_size, max, 1, DN_ZMem_No, DN_CallSiteNow)
-  #define DN_PArrayMakeArena(ptr, ptr_size, ptr_max, arena, z_mem)                 DN_TArrayMakeArrayArena(&(ptr), ptr_size, ptr_max, arena, 1, z_mem)
-  #define DN_PArrayMakeArenaZ(ptr, ptr_size, ptr_max, arena)                       DN_TArrayMakeArrayArena(&(ptr), ptr_size, ptr_max, arena, 1, DN_ZMem_Yes)
-  #define DN_PArrayMakeArenaNoZ(ptr, ptr_size, ptr_max, arena)                     DN_TArrayMakeArrayArena(&(ptr), ptr_size, ptr_max, arena, 1, DN_ZMem_No)
-  #define DN_PArrayMakePool(ptr, ptr_size, ptr_max, pool, z_mem)                   DN_TArrayMakeArrayPool(&(ptr), ptr_size, ptr_max, pool, 1, z_mem)
-  #define DN_PArrayMakePoolZ(ptr, ptr_size, ptr_max, pool)                         DN_TArrayMakeArrayPool(&(ptr), ptr_size, ptr_max, pool, 1, DN_ZMem_Yes)
-  #define DN_PArrayMakePoolNoZ(ptr, ptr_size, ptr_max, pool)                       DN_TArrayMakeArrayPool(&(ptr), ptr_size, ptr_max, pool, 1, DN_ZMem_No)
+  #define                                 DN_PArrayMake(ptr, ptr_size, max, z_mem)                                 DN_TArrayMakeArray(ptr, ptr_size, max, 1, z_mem)
+  #define                                 DN_PArrayMakeZ(ptr, ptr_size, max)                                       DN_TArrayMakeArray(ptr, ptr_size, max, 1, DN_ZMem_Yes)
+  #define                                 DN_PArrayMakeNoZ(ptr, ptr_size, max)                                     DN_TArrayMakeArray(ptr, ptr_size, max, 1, DN_ZMem_No)
+  #define                                 DN_PArrayMakeAssert(ptr, ptr_size, max, z_mem)                           DN_TArrayMakeArrayAssert(ptr, ptr_size, max, 1, z_mem, DN_CallSiteNow)
+  #define                                 DN_PArrayMakeAssertZ(ptr, ptr_size, max)                                 DN_TArrayMakeArrayAssert(ptr, ptr_size, max, 1, DN_ZMem_Yes, DN_CallSiteNow)
+  #define                                 DN_PArrayMakeAssertNoZ(ptr, ptr_size, max)                               DN_TArrayMakeArrayAssert(ptr, ptr_size, max, 1, DN_ZMem_No, DN_CallSiteNow)
+  #define                                 DN_PArrayMakeArena(ptr, ptr_size, ptr_max, arena, z_mem)                 DN_TArrayMakeArrayAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromArena(arena), 1, z_mem)
+  #define                                 DN_PArrayMakeArenaZ(ptr, ptr_size, ptr_max, arena)                       DN_TArrayMakeArrayAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromArena(arena), 1, DN_ZMem_Yes)
+  #define                                 DN_PArrayMakeArenaNoZ(ptr, ptr_size, ptr_max, arena)                     DN_TArrayMakeArrayAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromArena(arena), 1, DN_ZMem_No)
+  #define                                 DN_PArrayMakePool(ptr, ptr_size, ptr_max, pool, z_mem)                   DN_TArrayMakeArrayAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromPool(pool), 1, z_mem)
+  #define                                 DN_PArrayMakePoolZ(ptr, ptr_size, ptr_max, pool)                         DN_TArrayMakeArrayAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromPool(pool), 1, DN_ZMem_Yes)
+  #define                                 DN_PArrayMakePoolNoZ(ptr, ptr_size, ptr_max, pool)                       DN_TArrayMakeArrayAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromPool(pool), 1, DN_ZMem_No)
 
-  #define DN_PArrayAddArray(ptr, ptr_size, max, items, count, add)                 DN_TArrayAddArray(ptr, ptr_size, max, items, count, add)
-  #define DN_PArrayAddArrayArena(ptr, ptr_size, ptr_max, arena, items, count, add) DN_TArrayAddArrayArena(&(ptr), ptr_size, ptr_max, arena, items, count, add)
-  #define DN_PArrayAddArrayPool(ptr, ptr_size, ptr_max, pool, items, count, add)   DN_TArrayAddArrayPool(&(ptr), ptr_size, ptr_max, pool, items, count, add)
-  #define DN_PArrayAdd(ptr, ptr_size, max, item, add)                              DN_TArrayAddArray(ptr, ptr_size, max, &item, 1, add)
-  #define DN_PArrayAddArena(ptr, ptr_size, ptr_max, arena, item, add)              DN_TArrayAddArrayArena(&(ptr), ptr_size, ptr_max, arena, &item, 1, add)
-  #define DN_PArrayAddPool(ptr, ptr_size, ptr_max, pool, item, add)                DN_TArrayAddArrayPool(&(ptr), ptr_size, ptr_max, pool, &item, 1, add)
-  #define DN_PArrayAppendArray(ptr, ptr_size, max, items, count)                   DN_TArrayAddArray(ptr, ptr_size, max, items, count, DN_AddType_Append)
-  #define DN_PArrayAppend(ptr, ptr_size, max, item)                                DN_TArrayAddArray(ptr, ptr_size, max, &item, 1, DN_AddType_Append)
-  #define DN_PArrayAppendArena(ptr, ptr_size, ptr_max, arena, item)                DN_TArrayAddArrayArena(&(ptr), ptr_size, ptr_max, arena, &item, 1, DN_AddType_Append)
-  #define DN_PArrayAppendPool(ptr, ptr_size, ptr_max, pool, item)                  DN_TArrayAddArrayPool(&(ptr), ptr_size, ptr_max, pool, &item, 1, DN_AddType_Append)
-  #define DN_PArrayAppendAssert(ptr, ptr_size, max, item)                          DN_TArrayAddArrayAssert(ptr, ptr_size, max, &item, 1, DN_AddType_Append, DN_CallSiteNow)
-  #define DN_PArrayPrependArray(ptr, ptr_size, max, items, count)                  DN_TArrayAddArray(ptr, ptr_size, max, items, count, DN_AddType_Prepend)
-  #define DN_PArrayPrepend(ptr, ptr_size, max, item)                               DN_TArrayAddArray(ptr, ptr_size, max, &item, 1, DN_AddType_Prepend)
-  #define DN_PArrayPrependArena(ptr, ptr_size, ptr_max, arena, item)               DN_TArrayAddArrayArena(&(ptr), ptr_size, ptr_max, arena, &item, 1, DN_AddType_Prepend)
-  #define DN_PArrayPrependPool(ptr, ptr_size, ptr_max, pool, item)                 DN_TArrayAddArrayPool(&(ptr), ptr_size, ptr_max, pool, &item, 1, DN_AddType_Prepend)
+  #define                                 DN_PArrayAddArray(ptr, ptr_size, max, items, count, add)                 DN_TArrayAddArray(ptr, ptr_size, max, items, count, add)
+  #define                                 DN_PArrayAddArrayArena(ptr, ptr_size, ptr_max, arena, items, count, add) DN_TArrayAddArrayAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromArena(arena), items, count, add)
+  #define                                 DN_PArrayAddArrayPool(ptr, ptr_size, ptr_max, pool, items, count, add)   DN_TArrayAddArrayAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromPool(pool), items, count, add)
+  #define                                 DN_PArrayAdd(ptr, ptr_size, max, item, add)                              DN_TArrayAddArray(ptr, ptr_size, max, &item, 1, add)
+  #define                                 DN_PArrayAddArena(ptr, ptr_size, ptr_max, arena, item, add)              DN_TArrayAddArrayAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromArena(arena), &item, 1, add)
+  #define                                 DN_PArrayAddPool(ptr, ptr_size, ptr_max, pool, item, add)                DN_TArrayAddArrayAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromPool(pool), &item, 1, add)
+  #define                                 DN_PArrayAppendArray(ptr, ptr_size, max, items, count)                   DN_TArrayAddArray(ptr, ptr_size, max, items, count, DN_AddType_Append)
+  #define                                 DN_PArrayAppend(ptr, ptr_size, max, item)                                DN_TArrayAddArray(ptr, ptr_size, max, &item, 1, DN_AddType_Append)
+  #define                                 DN_PArrayAppendArena(ptr, ptr_size, ptr_max, arena, item)                DN_TArrayAddArrayAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromArena(arena), &item, 1, DN_AddType_Append)
+  #define                                 DN_PArrayAppendPool(ptr, ptr_size, ptr_max, pool, item)                  DN_TArrayAddArrayAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromPool(pool), &item, 1, DN_AddType_Append)
+  #define                                 DN_PArrayAppendAssert(ptr, ptr_size, max, item)                          DN_TArrayAddArrayAssert(ptr, ptr_size, max, &item, 1, DN_AddType_Append, DN_CallSiteNow)
+  #define                                 DN_PArrayPrependArray(ptr, ptr_size, max, items, count)                  DN_TArrayAddArray(ptr, ptr_size, max, items, count, DN_AddType_Prepend)
+  #define                                 DN_PArrayPrepend(ptr, ptr_size, max, item)                               DN_TArrayAddArray(ptr, ptr_size, max, &item, 1, DN_AddType_Prepend)
+  #define                                 DN_PArrayPrependArena(ptr, ptr_size, ptr_max, arena, item)               DN_TArrayAddArrayAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromArena(arena), &item, 1, DN_AddType_Prepend)
+  #define                                 DN_PArrayPrependPool(ptr, ptr_size, ptr_max, pool, item)                 DN_TArrayAddArrayAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromPool(pool), &item, 1, DN_AddType_Prepend)
 
-  #define DN_PArrayEraseRange(ptr, ptr_size, begin_index, count, erase)            DN_TArrayEraseRange(ptr, ptr_size, begin_index, count, erase)
-  #define DN_PArrayErase(ptr, ptr_size, index, erase)                              DN_TArrayEraseRange(ptr, ptr_size, index, 1, erase)
-  #define DN_PArrayInsertArray(ptr, ptr_size, max, index, items, count)            DN_TArrayInsertArray(ptr, ptr_size, max, index, items, count)
-  #define DN_PArrayInsert(ptr, ptr_size, max, index, item)                         DN_TArrayInsertArray(ptr, ptr_size, max, index, &item, 1)
-  #define DN_PArrayPopFront(ptr, ptr_size, max, count)                             DN_TArrayPopFront(ptr, ptr_size, count)
-  #define DN_PArrayPopBack(ptr, ptr_size, max, count)                              DN_TArrayPopBack(ptr, ptr_size, count)
+  #define                                 DN_PArrayEraseRange(ptr, ptr_size, begin_index, count, erase)            DN_TArrayEraseRange(ptr, ptr_size, begin_index, count, erase)
+  #define                                 DN_PArrayErase(ptr, ptr_size, index, erase)                              DN_TArrayEraseRange(ptr, ptr_size, index, 1, erase)
+  #define                                 DN_PArrayInsertArray(ptr, ptr_size, max, index, items, count)            DN_TArrayInsertArray(ptr, ptr_size, max, index, items, count)
+  #define                                 DN_PArrayInsert(ptr, ptr_size, max, index, item)                         DN_TArrayInsertArray(ptr, ptr_size, max, index, &item, 1)
+  #define                                 DN_PArrayPopFront(ptr, ptr_size, max, count)                             DN_TArrayPopFront(ptr, ptr_size, count)
+  #define                                 DN_PArrayPopBack(ptr, ptr_size, max, count)                              DN_TArrayPopBack(ptr, ptr_size, count)
+
+  #define                                 DN_PArrayResizeHeap(ptr, ptr_size, ptr_max, heap, new_max)               DN_TArrayResizeAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromHeap(heap), new_max)
+  #define                                 DN_PArrayReserveHeap(ptr, ptr_max, heap, new_max)                        DN_TArrayReserveAllocator(&(ptr), ptr_max, DN_AllocatorFromHeap(heap), new_max)
+  #define                                 DN_PArrayPrepareHeap(ptr, size, ptr_max, heap, add_count)                DN_TArrayPrepareAllocator(&(ptr), size, ptr_max, DN_AllocatorFromHeap(heap), add_count)
+  #define                                 DN_PArrayCopyPtrHeap(dest, src, count_, heap)                            DN_TArrayCopyPtrAllocator(&(dest), src, count_, DN_AllocatorFromHeap(heap))
+  #define                                 DN_PArrayCopyPtrHeapAssert(dest, src, count_, heap)                      DN_TArrayCopyPtrAllocatorAssert(&(dest), src, count_, DN_AllocatorFromHeap(heap), DN_CallSiteNow)
+  #define                                 DN_PArrayMakeArrayHeap(ptr, ptr_size, ptr_max, heap, count, z_mem)       DN_TArrayMakeArrayAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromHeap(heap), count, z_mem)
+  #define                                 DN_PArrayMakeArrayHeapZ(ptr, ptr_size, ptr_max, heap, count)             DN_TArrayMakeArrayAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromHeap(heap), count, DN_ZMem_Yes)
+  #define                                 DN_PArrayMakeArrayHeapNoZ(ptr, ptr_size, ptr_max, heap, count)           DN_TArrayMakeArrayAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromHeap(heap), count, DN_ZMem_No)
+  #define                                 DN_PArrayMakeHeap(ptr, ptr_size, ptr_max, heap, z_mem)                   DN_TArrayMakeArrayAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromHeap(heap), 1, z_mem)
+  #define                                 DN_PArrayMakeHeapZ(ptr, ptr_size, ptr_max, heap)                         DN_TArrayMakeArrayAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromHeap(heap), 1, DN_ZMem_Yes)
+  #define                                 DN_PArrayMakeHeapNoZ(ptr, ptr_size, ptr_max, heap)                       DN_TArrayMakeArrayAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromHeap(heap), 1, DN_ZMem_No)
+  #define                                 DN_PArrayAddArrayHeap(ptr, ptr_size, ptr_max, heap, items, count, add)   DN_TArrayAddArrayAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromHeap(heap), items, count, add)
+  #define                                 DN_PArrayAddHeap(ptr, ptr_size, ptr_max, heap, item, add)                DN_TArrayAddArrayAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromHeap(heap), &item, 1, add)
+  #define                                 DN_PArrayAppendHeap(ptr, ptr_size, ptr_max, heap, item)                  DN_TArrayAddArrayAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromHeap(heap), &item, 1, DN_AddType_Append)
+  #define                                 DN_PArrayPrependHeap(ptr, ptr_size, ptr_max, heap, item)                 DN_TArrayAddArrayAllocator(&(ptr), ptr_size, ptr_max, DN_AllocatorFromHeap(heap), &item, 1, DN_AddType_Prepend)
 #else
-  #define DN_PArrayFind(ptr, size, ptr_find, eq_func)                          DN_ArrayFind(ptr, size, sizeof(*(ptr)), ptr_find, eq_func)
-  #define DN_PArrayFindMemEq(ptr, size, ptr_find)                              DN_ArrayFindMemEq(ptr, size, sizeof(*(ptr)), ptr_find)
-  #define DN_PArrayResizePool(ptr, ptr_size, ptr_max, pool, new_max)           DN_ArrayResizePool((void **)&(ptr), ptr_size, ptr_max, sizeof((ptr)[0]), pool, new_max)
-  #define DN_PArrayResizeArena(ptr, ptr_size, ptr_max, arena, new_max)         DN_ArrayResizeArena((void **)&(ptr), ptr_size, ptr_max, sizeof((ptr)[0]), arena, new_max)
-  #define DN_PArrayReservePool(ptr, ptr_max, pool, new_max)                    DN_ArrayReservePool((void **)&(ptr), ptr_max, sizeof((ptr)[0]), pool, new_max)
-  #define DN_PArrayReserveArena(ptr, ptr_max, arena, new_max)                  DN_ArrayReserveArena((void **)&(ptr), ptr_max, sizeof((ptr)[0]), arena, new_max)
-  #define DN_PArrayPreparePool(ptr, size, ptr_max, pool, add_count)            DN_ArrayPreparePool((void **)(ptr), size, ptr_max, sizeof((*ptr)[0]), pool, add_count)
-  #define DN_PArrayPrepareArena(ptr, size, ptr_max, arena, add_count)          DN_ArrayPrepareArena((void **)(ptr), size, ptr_max, sizeof((*ptr)[0]), arena, add_count)
-  #define DN_PArrayCopyPtrPool(ptr_array, src, count_, pool)                   DN_ArrayCopyPtrPool(ptr_array, src, count_, sizeof((*ptr)[0]), pool)
-  #define DN_PArrayCopyPtrPoolAssert(ptr_array, src, count_, pool)             DN_ArrayCopyPtrPool(ptr_array, src, count_, sizeof((*ptr)[0]), pool, DN_CallSiteNow)
-  #define DN_PArrayCopyPtrArena(ptr_array, src, count_, arena)                 DN_ArrayCopyPtrArena(ptr_array, src, count_, sizeof((*ptr)[0]), arena)
-  #define DN_PArrayCopyPtrArenaAssert(ptr_array, src, count_, arena)           DN_ArrayCopyPtrArena(ptr_array, src, count_, sizeof((*ptr)[0]), arena, DN_CallSiteNow)
+  #define                                 DN_PArrayFind(ptr, size, ptr_find, eq_func)                          DN_ArrayFind(ptr, size, sizeof(*(ptr)), ptr_find, eq_func)
+  #define                                 DN_PArrayFindMemEq(ptr, size, ptr_find)                              DN_ArrayFindMemEq(ptr, size, sizeof(*(ptr)), ptr_find)
+  #define                                 DN_PArrayResizePool(ptr, ptr_size, ptr_max, pool, new_max)           DN_ArrayResizeAllocator((void **)&(ptr), ptr_size, ptr_max, sizeof((ptr)[0]), DN_AllocatorFromPool(pool), new_max)
+  #define                                 DN_PArrayResizeArena(ptr, ptr_size, ptr_max, arena, new_max)         DN_ArrayResizeAllocator((void **)&(ptr), ptr_size, ptr_max, sizeof((ptr)[0]), DN_AllocatorFromArena(arena), new_max)
+  #define                                 DN_PArrayReservePool(ptr, ptr_max, pool, new_max)                    DN_ArrayReserveAllocator((void **)&(ptr), ptr_max, sizeof((ptr)[0]), DN_AllocatorFromPool(pool), new_max)
+  #define                                 DN_PArrayReserveArena(ptr, ptr_max, arena, new_max)                  DN_ArrayReserveAllocator((void **)&(ptr), ptr_max, sizeof((ptr)[0]), DN_AllocatorFromArena(arena), new_max)
+  #define                                 DN_PArrayPreparePool(ptr, size, ptr_max, pool, add_count)            DN_ArrayPrepareAllocator((void **)(ptr), size, ptr_max, sizeof((*ptr)[0]), DN_AllocatorFromPool(pool), add_count)
+  #define                                 DN_PArrayPrepareArena(ptr, size, ptr_max, arena, add_count)          DN_ArrayPrepareAllocator((void **)(ptr), size, ptr_max, sizeof((*ptr)[0]), DN_AllocatorFromArena(arena), add_count)
+  #define                                 DN_PArrayCopyPtrPool(ptr_array, src, count_, pool)                   DN_ArrayCopyPtrAllocator(ptr_array, src, count_, sizeof((*ptr)[0]), DN_AllocatorFromPool(pool))
+  #define                                 DN_PArrayCopyPtrPoolAssert(ptr_array, src, count_, pool)             DN_ArrayCopyPtrAllocatorAssert(ptr_array, src, count_, sizeof((*ptr)[0]), DN_AllocatorFromPool(pool), DN_CallSiteNow)
+  #define                                 DN_PArrayCopyPtrArena(ptr_array, src, count_, arena)                 DN_ArrayCopyPtrAllocator(ptr_array, src, count_, sizeof((*ptr)[0]), DN_AllocatorFromArena(arena))
+  #define                                 DN_PArrayCopyPtrArenaAssert(ptr_array, src, count_, arena)           DN_ArrayCopyPtrAllocatorAssert(ptr_array, src, count_, sizeof((*ptr)[0]), DN_AllocatorFromArena(arena), DN_CallSiteNow)
+  #define                                 DN_PArrayResizeHeap(ptr, ptr_size, ptr_max, heap, new_max)           DN_ArrayResizeAllocator((void **)&(ptr), ptr_size, ptr_max, sizeof((ptr)[0]), DN_AllocatorFromHeap(heap), new_max)
+  #define                                 DN_PArrayReserveHeap(ptr, ptr_max, heap, new_max)                    DN_ArrayReserveAllocator((void **)&(ptr), ptr_max, sizeof((ptr)[0]), DN_AllocatorFromHeap(heap), new_max)
+  #define                                 DN_PArrayPrepareHeap(ptr, size, ptr_max, heap, add_count)            DN_ArrayPrepareAllocator((void **)(ptr), size, ptr_max, sizeof((*ptr)[0]), DN_AllocatorFromHeap(heap), add_count)
+  #define                                 DN_PArrayCopyPtrHeap(ptr_array, src, count_, heap)                   DN_ArrayCopyPtrAllocator(ptr_array, src, count_, sizeof((*ptr)[0]), DN_AllocatorFromHeap(heap))
+  #define                                 DN_PArrayCopyPtrHeapAssert(ptr_array, src, count_, heap)             DN_ArrayCopyPtrAllocatorAssert(ptr_array, src, count_, sizeof((*ptr)[0]), DN_AllocatorFromHeap(heap), DN_CallSiteNow)
 
-  #define DN_PArrayMakeArray(ptr, ptr_size, max, count, z_mem)                 (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArray(ptr, ptr_size, max, sizeof((ptr)[0]), count, z_mem)
-  #define DN_PArrayMakeArrayZ(ptr, ptr_size, max, count)                       (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArray(ptr, ptr_size, max, sizeof((ptr)[0]), count, DN_ZMem_Yes)
-  #define DN_PArrayMakeArrayNoZ(ptr, ptr_size, max, count)                     (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArray(ptr, ptr_size, max, sizeof((ptr)[0]), count, DN_ZMem_No)
-  #define DN_PArrayMakeArrayAssert(ptr, ptr_size, max, count, z_mem)           (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayAssert(ptr, ptr_size, max, sizeof((ptr)[0]), count, z_mem, DN_CallSiteNow)
-  #define DN_PArrayMakeArrayAssertZ(ptr, ptr_size, max, count)                 (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayAssert(ptr, ptr_size, max, sizeof((ptr)[0]), count, DN_ZMem_Yes, DN_CallSiteNow)
-  #define DN_PArrayMakeArrayAssertNoZ(ptr, ptr_size, max, count)               (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayAssert(ptr, ptr_size, max, sizeof((ptr)[0]), count, DN_ZMem_No, DN_CallSiteNow)
-  #define DN_PArrayMakeArrayArena(ptr, ptr_size, max, arena, count, z_mem)     (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayArena((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), arena, count, z_mem)
-  #define DN_PArrayMakeArrayArenaZ(ptr, ptr_size, max, arena, count)           (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayArena((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), arena, count, DN_ZMem_Yes)
-  #define DN_PArrayMakeArrayArenaNoZ(ptr, ptr_size, max, arena, count)         (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayArena((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), arena, count, DN_ZMem_No)
-  #define DN_PArrayMakeArrayPool(ptr, ptr_size, max, pool, count, z_mem)       (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayPool((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), pool, count, z_mem)
-  #define DN_PArrayMakeArrayPoolZ(ptr, ptr_size, max, pool, count)             (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayPool((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), pool, count, DN_ZMem_Yes)
-  #define DN_PArrayMakeArrayPoolNoZ(ptr, ptr_size, max, pool, count)           (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayPool((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), pool, count, DN_ZMem_No)
+  #define                                 DN_PArrayMakeArray(ptr, ptr_size, max, count, z_mem)                 (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArray(ptr, ptr_size, max, sizeof((ptr)[0]), count, z_mem)
+  #define                                 DN_PArrayMakeArrayZ(ptr, ptr_size, max, count)                       (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArray(ptr, ptr_size, max, sizeof((ptr)[0]), count, DN_ZMem_Yes)
+  #define                                 DN_PArrayMakeArrayNoZ(ptr, ptr_size, max, count)                     (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArray(ptr, ptr_size, max, sizeof((ptr)[0]), count, DN_ZMem_No)
+  #define                                 DN_PArrayMakeArrayAssert(ptr, ptr_size, max, count, z_mem)           (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayAssert(ptr, ptr_size, max, sizeof((ptr)[0]), count, z_mem, DN_CallSiteNow)
+  #define                                 DN_PArrayMakeArrayAssertZ(ptr, ptr_size, max, count)                 (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayAssert(ptr, ptr_size, max, sizeof((ptr)[0]), count, DN_ZMem_Yes, DN_CallSiteNow)
+  #define                                 DN_PArrayMakeArrayAssertNoZ(ptr, ptr_size, max, count)               (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayAssert(ptr, ptr_size, max, sizeof((ptr)[0]), count, DN_ZMem_No, DN_CallSiteNow)
+  #define                                 DN_PArrayMakeArrayArena(ptr, ptr_size, max, arena, count, z_mem)     (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayAllocator((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), DN_AllocatorFromArena(arena), count, z_mem)
+  #define                                 DN_PArrayMakeArrayArenaZ(ptr, ptr_size, max, arena, count)           (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayAllocator((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), DN_AllocatorFromArena(arena), count, DN_ZMem_Yes)
+  #define                                 DN_PArrayMakeArrayArenaNoZ(ptr, ptr_size, max, arena, count)         (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayAllocator((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), DN_AllocatorFromArena(arena), count, DN_ZMem_No)
+  #define                                 DN_PArrayMakeArrayPool(ptr, ptr_size, max, pool, count, z_mem)       (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayAllocator((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), DN_AllocatorFromPool(pool), count, z_mem)
+  #define                                 DN_PArrayMakeArrayPoolZ(ptr, ptr_size, max, pool, count)             (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayAllocator((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), DN_AllocatorFromPool(pool), count, DN_ZMem_Yes)
+  #define                                 DN_PArrayMakeArrayPoolNoZ(ptr, ptr_size, max, pool, count)           (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayAllocator((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), DN_AllocatorFromPool(pool), count, DN_ZMem_No)
+  #define                                 DN_PArrayMakeArrayHeap(ptr, ptr_size, max, heap, count, z_mem)       (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayAllocator((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), DN_AllocatorFromHeap(heap), count, z_mem)
+  #define                                 DN_PArrayMakeArrayHeapZ(ptr, ptr_size, max, heap, count)             (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayAllocator((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), DN_AllocatorFromHeap(heap), count, DN_ZMem_Yes)
+  #define                                 DN_PArrayMakeArrayHeapNoZ(ptr, ptr_size, max, heap, count)           (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayAllocator((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), DN_AllocatorFromHeap(heap), count, DN_ZMem_No)
 
-  #define DN_PArrayMake(ptr, ptr_size, max, z_mem)                             (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArray(ptr, ptr_size, max, sizeof((ptr)[0]), 1, z_mem)
-  #define DN_PArrayMakeZ(ptr, ptr_size, max)                                   (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArray(ptr, ptr_size, max, sizeof((ptr)[0]), 1, DN_ZMem_Yes)
-  #define DN_PArrayMakeNoZ(ptr, ptr_size, max)                                 (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArray(ptr, ptr_size, max, sizeof((ptr)[0]), 1, DN_ZMem_No)
-  #define DN_PArrayMakeAssert(ptr, ptr_size, max, z_mem)                       (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayAssert(ptr, ptr_size, max, sizeof((ptr)[0]), 1, z_mem, DN_CallSiteNow)
-  #define DN_PArrayMakeAssertZ(ptr, ptr_size, max)                             (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayAssert(ptr, ptr_size, max, sizeof((ptr)[0]), 1, DN_ZMem_Yes, DN_CallSiteNow)
-  #define DN_PArrayMakeAssertNoZ(ptr, ptr_size, max)                           (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayAssert(ptr, ptr_size, max, sizeof((ptr)[0]), 1, DN_ZMem_No, DN_CallSiteNow)
-  #define DN_PArrayMakeArena(ptr, ptr_size, max, arena, z_mem)                 (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayArena((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), arena, 1, z_mem)
-  #define DN_PArrayMakeArenaZ(ptr, ptr_size, max, arena)                       (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayArena((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), arena, 1, DN_ZMem_Yes)
-  #define DN_PArrayMakeArenaNoZ(ptr, ptr_size, max, arena)                     (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayArena((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), arena, 1, DN_ZMem_No)
-  #define DN_PArrayMakePool(ptr, ptr_size, max, pool, z_mem)                   (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayPool((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), pool, 1, z_mem)
-  #define DN_PArrayMakePoolZ(ptr, ptr_size, max, pool)                         (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayPool((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), pool, 1, DN_ZMem_Yes)
-  #define DN_PArrayMakePoolNoZ(ptr, ptr_size, max, pool)                       (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayPool((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), pool, 1, DN_ZMem_No)
+  #define                                 DN_PArrayMake(ptr, ptr_size, max, z_mem)                             (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArray(ptr, ptr_size, max, sizeof((ptr)[0]), 1, z_mem)
+  #define                                 DN_PArrayMakeZ(ptr, ptr_size, max)                                   (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArray(ptr, ptr_size, max, sizeof((ptr)[0]), 1, DN_ZMem_Yes)
+  #define                                 DN_PArrayMakeNoZ(ptr, ptr_size, max)                                 (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArray(ptr, ptr_size, max, sizeof((ptr)[0]), 1, DN_ZMem_No)
+  #define                                 DN_PArrayMakeAssert(ptr, ptr_size, max, z_mem)                       (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayAssert(ptr, ptr_size, max, sizeof((ptr)[0]), 1, z_mem, DN_CallSiteNow)
+  #define                                 DN_PArrayMakeAssertZ(ptr, ptr_size, max)                             (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayAssert(ptr, ptr_size, max, sizeof((ptr)[0]), 1, DN_ZMem_Yes, DN_CallSiteNow)
+  #define                                 DN_PArrayMakeAssertNoZ(ptr, ptr_size, max)                           (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayAssert(ptr, ptr_size, max, sizeof((ptr)[0]), 1, DN_ZMem_No, DN_CallSiteNow)
+  #define                                 DN_PArrayMakeArena(ptr, ptr_size, max, arena, z_mem)                 (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayAllocator((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), DN_AllocatorFromArena(arena), 1, z_mem)
+  #define                                 DN_PArrayMakeArenaZ(ptr, ptr_size, max, arena)                       (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayAllocator((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), DN_AllocatorFromArena(arena), 1, DN_ZMem_Yes)
+  #define                                 DN_PArrayMakeArenaNoZ(ptr, ptr_size, max, arena)                     (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayAllocator((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), DN_AllocatorFromArena(arena), 1, DN_ZMem_No)
+  #define                                 DN_PArrayMakePool(ptr, ptr_size, max, pool, z_mem)                   (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayAllocator((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), DN_AllocatorFromPool(pool), 1, z_mem)
+  #define                                 DN_PArrayMakePoolZ(ptr, ptr_size, max, pool)                         (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayAllocator((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), DN_AllocatorFromPool(pool), 1, DN_ZMem_Yes)
+  #define                                 DN_PArrayMakePoolNoZ(ptr, ptr_size, max, pool)                       (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayAllocator((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), DN_AllocatorFromPool(pool), 1, DN_ZMem_No)
+  #define                                 DN_PArrayMakeHeap(ptr, ptr_size, max, heap, z_mem)                   (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayAllocator((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), DN_AllocatorFromHeap(heap), 1, z_mem)
+  #define                                 DN_PArrayMakeHeapZ(ptr, ptr_size, max, heap)                         (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayAllocator((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), DN_AllocatorFromHeap(heap), 1, DN_ZMem_Yes)
+  #define                                 DN_PArrayMakeHeapNoZ(ptr, ptr_size, max, heap)                       (DN_CppDeclType(&(ptr)[0]))DN_ArrayMakeArrayAllocator((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), DN_AllocatorFromHeap(heap), 1, DN_ZMem_No)
 
-  #define DN_PArrayAddArray(ptr, ptr_size, max, items, count, add)             (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArray(ptr, ptr_size, max, sizeof((ptr)[0]), items, count, add)
-  #define DN_PArrayAddArrayArena(ptr, ptr_size, max, arena, items, count, add) (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArrayArena((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), arena, items, count, add)
-  #define DN_PArrayAddArrayPool(ptr, ptr_size, max, pool, items, count, add)   (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArrayPool((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), pool, items, count, add)
-  #define DN_PArrayAdd(ptr, ptr_size, max, item, add)                          (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArray(ptr, ptr_size, max, sizeof((ptr)[0]), &item, 1, add)
-  #define DN_PArrayAddArena(ptr, ptr_size, max, arena, item, add)              (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArrayArena((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), arena, &item, 1, add)
-  #define DN_PArrayAddPool(ptr, ptr_size, max, pool, item, add)                (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArrayPool((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), pool, &item, 1, add)
-  #define DN_PArrayAppendArray(ptr, ptr_size, max, items, count)               (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArray(ptr, ptr_size, max, sizeof((ptr)[0]), items, count, DN_AddType_Append)
-  #define DN_PArrayAppend(ptr, ptr_size, max, item)                            (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArray(ptr, ptr_size, max, sizeof((ptr)[0]), &item, 1, DN_AddType_Append)
-  #define DN_PArrayAppendArena(ptr, ptr_size, max, arena, item)                (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArrayArena((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), arena, &item, 1, DN_AddType_Append)
-  #define DN_PArrayAppendPool(ptr, ptr_size, max, pool, item)                  (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArrayPool((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), pool, &item, 1, DN_AddType_Append)
-  #define DN_PArrayAppendAssert(ptr, ptr_size, max, item)                      (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArrayAssert(ptr, ptr_size, max, sizeof((ptr)[0]), &item, 1, DN_AddType_Append, DN_CallSiteNow)
-  #define DN_PArrayPrependArray(ptr, ptr_size, max, items, count)              (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArray(ptr, ptr_size, max, sizeof((ptr)[0]), items, count, DN_AddType_Prepend)
-  #define DN_PArrayPrepend(ptr, ptr_size, max, item)                           (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArray(ptr, ptr_size, max, sizeof((ptr)[0]), &item, 1, DN_AddType_Prepend)
-  #define DN_PArrayPrependArena(ptr, ptr_size, max, arena, item)               (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArrayArena((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), arena, &item, 1, DN_AddType_Prepend)
-  #define DN_PArrayPrependPool(ptr, ptr_size, max, pool, item)                 (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArrayPool((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), pool, &item, 1, DN_AddType_Prepend)
+  #define                                 DN_PArrayAddArray(ptr, ptr_size, max, items, count, add)             (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArray(ptr, ptr_size, max, sizeof((ptr)[0]), items, count, add)
+  #define                                 DN_PArrayAddArrayArena(ptr, ptr_size, max, arena, items, count, add) (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArrayAllocator((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), DN_AllocatorFromArena(arena), items, count, add)
+  #define                                 DN_PArrayAddArrayPool(ptr, ptr_size, max, pool, items, count, add)   (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArrayAllocator((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), DN_AllocatorFromPool(pool), items, count, add)
+  #define                                 DN_PArrayAddArrayHeap(ptr, ptr_size, max, heap, items, count, add)   (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArrayAllocator((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), DN_AllocatorFromHeap(heap), items, count, add)
+  #define                                 DN_PArrayAdd(ptr, ptr_size, max, item, add)                          (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArray(ptr, ptr_size, max, sizeof((ptr)[0]), &item, 1, add)
+  #define                                 DN_PArrayAddArena(ptr, ptr_size, max, arena, item, add)              (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArrayAllocator((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), DN_AllocatorFromArena(arena), &item, 1, add)
+  #define                                 DN_PArrayAddPool(ptr, ptr_size, max, pool, item, add)                (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArrayAllocator((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), DN_AllocatorFromPool(pool), &item, 1, add)
+  #define                                 DN_PArrayAddHeap(ptr, ptr_size, max, heap, item, add)                (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArrayAllocator((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), DN_AllocatorFromHeap(heap), &item, 1, add)
+  #define                                 DN_PArrayAppendArray(ptr, ptr_size, max, items, count)               (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArray(ptr, ptr_size, max, sizeof((ptr)[0]), items, count, DN_AddType_Append)
+  #define                                 DN_PArrayAppend(ptr, ptr_size, max, item)                            (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArray(ptr, ptr_size, max, sizeof((ptr)[0]), &item, 1, DN_AddType_Append)
+  #define                                 DN_PArrayAppendArena(ptr, ptr_size, max, arena, item)                (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArrayAllocator((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), DN_AllocatorFromArena(arena), &item, 1, DN_AddType_Append)
+  #define                                 DN_PArrayAppendPool(ptr, ptr_size, max, pool, item)                  (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArrayAllocator((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), DN_AllocatorFromPool(pool), &item, 1, DN_AddType_Append)
+  #define                                 DN_PArrayAppendHeap(ptr, ptr_size, max, heap, item)                  (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArrayAllocator((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), DN_AllocatorFromHeap(heap), &item, 1, DN_AddType_Append)
+  #define                                 DN_PArrayAppendAssert(ptr, ptr_size, max, item)                      (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArrayAssert(ptr, ptr_size, max, sizeof((ptr)[0]), &item, 1, DN_AddType_Append, DN_CallSiteNow)
+  #define                                 DN_PArrayPrependArray(ptr, ptr_size, max, items, count)              (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArray(ptr, ptr_size, max, sizeof((ptr)[0]), items, count, DN_AddType_Prepend)
+  #define                                 DN_PArrayPrepend(ptr, ptr_size, max, item)                           (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArray(ptr, ptr_size, max, sizeof((ptr)[0]), &item, 1, DN_AddType_Prepend)
+  #define                                 DN_PArrayPrependArena(ptr, ptr_size, max, arena, item)               (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArrayAllocator((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), DN_AllocatorFromArena(arena), &item, 1, DN_AddType_Prepend)
+  #define                                 DN_PArrayPrependPool(ptr, ptr_size, max, pool, item)                 (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArrayAllocator((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), DN_AllocatorFromPool(pool), &item, 1, DN_AddType_Prepend)
+  #define                                 DN_PArrayPrependHeap(ptr, ptr_size, max, heap, item)                 (DN_CppDeclType(&(ptr)[0]))DN_ArrayAddArrayAllocator((void **)&(ptr), ptr_size, max, sizeof((ptr)[0]), DN_AllocatorFromHeap(heap), &item, 1, DN_AddType_Prepend)
 
-  #define DN_PArrayEraseRange(ptr, ptr_size, begin_index, count, erase)        DN_ArrayEraseRange(ptr, ptr_size, sizeof((ptr)[0]), begin_index, count, erase)
-  #define DN_PArrayErase(ptr, ptr_size, index, erase)                          DN_ArrayEraseRange(ptr, ptr_size, sizeof((ptr)[0]), index, 1, erase)
-  #define DN_PArrayInsertArray(ptr, ptr_size, max, index, items, count)        (DN_CppDeclType(&(ptr)[0]))DN_ArrayInsertArray(ptr, ptr_size, max, sizeof((ptr)[0]), index, items, count)
-  #define DN_PArrayInsert(ptr, ptr_size, max, index, item)                     (DN_CppDeclType(&(ptr)[0]))DN_ArrayInsertArray(ptr, ptr_size, max, sizeof((ptr)[0]), index, &item, 1)
-  #define DN_PArrayPopFront(ptr, ptr_size, max, count)                         (DN_CppDeclType(&(ptr)[0]))DN_ArrayPopFront(ptr, ptr_size, sizeof((ptr)[0]), count)
-  #define DN_PArrayPopBack(ptr, ptr_size, max, count)                          (DN_CppDeclType(&(ptr)[0]))DN_ArrayPopBack(ptr, ptr_size, sizeof((ptr)[0]), count)
+  #define                                 DN_PArrayEraseRange(ptr, ptr_size, begin_index, count, erase)        DN_ArrayEraseRange(ptr, ptr_size, sizeof((ptr)[0]), begin_index, count, erase)
+  #define                                 DN_PArrayErase(ptr, ptr_size, index, erase)                          DN_ArrayEraseRange(ptr, ptr_size, sizeof((ptr)[0]), index, 1, erase)
+  #define                                 DN_PArrayInsertArray(ptr, ptr_size, max, index, items, count)        (DN_CppDeclType(&(ptr)[0]))DN_ArrayInsertArray(ptr, ptr_size, max, sizeof((ptr)[0]), index, items, count)
+  #define                                 DN_PArrayInsert(ptr, ptr_size, max, index, item)                     (DN_CppDeclType(&(ptr)[0]))DN_ArrayInsertArray(ptr, ptr_size, max, sizeof((ptr)[0]), index, &item, 1)
+  #define                                 DN_PArrayPopFront(ptr, ptr_size, max, count)                         (DN_CppDeclType(&(ptr)[0]))DN_ArrayPopFront(ptr, ptr_size, sizeof((ptr)[0]), count)
+  #define                                 DN_PArrayPopBack(ptr, ptr_size, max, count)                          (DN_CppDeclType(&(ptr)[0]))DN_ArrayPopBack(ptr, ptr_size, sizeof((ptr)[0]), count)
 #endif
 
 #define                                   DN_LArrayFind(c_array, size, ptr_find, eq_func)                      DN_PArrayFind(c_array, size, ptr_find, eq_func)
@@ -4445,14 +4693,19 @@ DN_API DN_RaycastV2            DN_RaycastLineIntersectV2                        
 #define                                   DN_IArrayFindMemEq(ptr_array, ptr_find)                              DN_PArrayFindMemEq((ptr_array)->data, (ptr_array)->count, ptr_find)
 #define                                   DN_IArrayResizePool(ptr_array, pool, new_max)                        DN_PArrayResizePool((ptr_array)->data, &(ptr_array)->count, &(ptr_array)->max, pool, new_max)
 #define                                   DN_IArrayResizeArena(ptr_array, arena, new_max)                      DN_PArrayResizeArena((ptr_array)->data, &(ptr_array)->count, &(ptr_array)->max, arena, new_max)
+#define                                   DN_IArrayResizeHeap(ptr_array, heap, new_max)                        DN_PArrayResizeHeap((ptr_array)->data, &(ptr_array)->count, &(ptr_array)->max, heap, new_max)
 #define                                   DN_IArrayReservePool(ptr_array, pool, new_max)                       DN_PArrayReservePool((ptr_array)->data, &(ptr_array)->max, pool, new_max)
 #define                                   DN_IArrayReserveArena(ptr_array, arena, new_max)                     DN_PArrayReserveArena((ptr_array)->data, &(ptr_array)->max, arena, new_max)
+#define                                   DN_IArrayReserveHeap(ptr_array, heap, new_max)                       DN_PArrayReserveHeap((ptr_array)->data, &(ptr_array)->max, heap, new_max)
 #define                                   DN_IArrayPreparePool(ptr_array, pool, add_count)                     DN_PArrayPreparePool(&(ptr_array)->data, (ptr_array)->count, &(ptr_array)->max, pool, add_count)
 #define                                   DN_IArrayPrepareArena(ptr_array, arena, add_count)                   DN_PArrayPrepareArena(&(ptr_array)->data, (ptr_array)->count, &(ptr_array)->max, arena, add_count)
-#define                                   DN_IArrayCopyPtrPool(ptr_array, src, count_, pool)                   (ptr_array)->max = (ptr_array)->count = DN_PArrayCopyPtrPool((ptr_array), src, count_, pool)
-#define                                   DN_IArrayCopyPtrPoolAssert(ptr_array, src, count_, pool)             (ptr_array)->max = (ptr_array)->count = DN_PArrayCopyPtrPoolAssert((ptr_array), src, count_, pool)
-#define                                   DN_IArrayCopyPtrArena(ptr_array, src, count_, arena)                 (ptr_array)->max = (ptr_array)->count = DN_PArrayCopyPtrArena((ptr_array), src, count_, arena)
-#define                                   DN_IArrayCopyPtrArenaAssert(ptr_array, src, count_, arena)           (ptr_array)->max = (ptr_array)->count = DN_PArrayCopyPtrArenaAssert((ptr_array), src, count_, arena)
+#define                                   DN_IArrayPrepareHeap(ptr_array, heap, add_count)                     DN_PArrayPrepareHeap(&(ptr_array)->data, (ptr_array)->count, &(ptr_array)->max, heap, add_count)
+#define                                   DN_IArrayCopyPtrPool(ptr_array, src, count_, pool)                   (ptr_array)->max = (ptr_array)->count = DN_PArrayCopyPtrPool((ptr_array)->data, src, count_, pool)
+#define                                   DN_IArrayCopyPtrPoolAssert(ptr_array, src, count_, pool)             (ptr_array)->max = (ptr_array)->count = DN_PArrayCopyPtrPoolAssert((ptr_array)->data, src, count_, pool)
+#define                                   DN_IArrayCopyPtrArena(ptr_array, src, count_, arena)                 (ptr_array)->max = (ptr_array)->count = DN_PArrayCopyPtrArena((ptr_array)->data, src, count_, arena)
+#define                                   DN_IArrayCopyPtrArenaAssert(ptr_array, src, count_, arena)           (ptr_array)->max = (ptr_array)->count = DN_PArrayCopyPtrArenaAssert((ptr_array)->data, src, count_, arena)
+#define                                   DN_IArrayCopyPtrHeap(ptr_array, src, count_, heap)                   (ptr_array)->max = (ptr_array)->count = DN_PArrayCopyPtrHeap((ptr_array)->data, src, count_, heap)
+#define                                   DN_IArrayCopyPtrHeapAssert(ptr_array, src, count_, heap)             (ptr_array)->max = (ptr_array)->count = DN_PArrayCopyPtrHeapAssert((ptr_array)->data, src, count_, heap)
 
 #define                                   DN_IArrayMakeArray(ptr_array, count_, z_mem)                         DN_PArrayMakeArray((ptr_array)->data, &(ptr_array)->count, (ptr_array)->max, count_, z_mem)
 #define                                   DN_IArrayMakeArrayZ(ptr_array, count_)                               DN_PArrayMakeArrayZ((ptr_array)->data, &(ptr_array)->count, (ptr_array)->max, count_)
@@ -4466,6 +4719,9 @@ DN_API DN_RaycastV2            DN_RaycastLineIntersectV2                        
 #define                                   DN_IArrayMakeArrayPool(ptr_array, pool, count_, z_mem)               DN_PArrayMakeArrayPool((ptr_array)->data, &(ptr_array)->count, &(ptr_array)->max, pool, count_, z_mem)
 #define                                   DN_IArrayMakeArrayPoolZ(ptr_array, pool, count_)                     DN_PArrayMakeArrayPoolZ((ptr_array)->data, &(ptr_array)->count, &(ptr_array)->max, pool, count_)
 #define                                   DN_IArrayMakeArrayPoolNoZ(ptr_array, pool, count_)                   DN_PArrayMakeArrayPoolNoZ((ptr_array)->data, &(ptr_array)->count, &(ptr_array)->max, pool, count_)
+#define                                   DN_IArrayMakeArrayHeap(ptr_array, heap, count_, z_mem)               DN_PArrayMakeArrayHeap((ptr_array)->data, &(ptr_array)->count, &(ptr_array)->max, heap, count_, z_mem)
+#define                                   DN_IArrayMakeArrayHeapZ(ptr_array, heap, count_)                     DN_PArrayMakeArrayHeapZ((ptr_array)->data, &(ptr_array)->count, &(ptr_array)->max, heap, count_)
+#define                                   DN_IArrayMakeArrayHeapNoZ(ptr_array, heap, count_)                   DN_PArrayMakeArrayHeapNoZ((ptr_array)->data, &(ptr_array)->count, &(ptr_array)->max, heap, count_)
 
 #define                                   DN_IArrayMake(ptr_array, z_mem)                                      DN_PArrayMake((ptr_array)->data, &(ptr_array)->count, (ptr_array)->max, z_mem)
 #define                                   DN_IArrayMakeZ(ptr_array)                                            DN_PArrayMakeZ((ptr_array)->data, &(ptr_array)->count, (ptr_array)->max)
@@ -4479,23 +4735,29 @@ DN_API DN_RaycastV2            DN_RaycastLineIntersectV2                        
 #define                                   DN_IArrayMakePool(ptr_array, pool, z_mem)                            DN_PArrayMakePool((ptr_array)->data, &(ptr_array)->count, &(ptr_array)->max, pool, z_mem)
 #define                                   DN_IArrayMakePoolZ(ptr_array, pool)                                  DN_PArrayMakePoolZ((ptr_array)->data, &(ptr_array)->count, &(ptr_array)->max, pool)
 #define                                   DN_IArrayMakePoolNoZ(ptr_array, pool)                                DN_PArrayMakePoolNoZ((ptr_array)->data, &(ptr_array)->count, &(ptr_array)->max, pool)
-#define                                   DN_IArrayMakeNoZ(ptr_array)                                          DN_PArrayMakeNoZ((ptr_array)->data, &(ptr_array)->count, (ptr_array)->max)
+#define                                   DN_IArrayMakeHeap(ptr_array, heap, z_mem)                            DN_PArrayMakeHeap((ptr_array)->data, &(ptr_array)->count, &(ptr_array)->max, heap, z_mem)
+#define                                   DN_IArrayMakeHeapZ(ptr_array, heap)                                  DN_PArrayMakeHeapZ((ptr_array)->data, &(ptr_array)->count, &(ptr_array)->max, heap)
+#define                                   DN_IArrayMakeHeapNoZ(ptr_array, heap)                                DN_PArrayMakeHeapNoZ((ptr_array)->data, &(ptr_array)->count, &(ptr_array)->max, heap)
 
 #define                                   DN_IArrayAddArray(ptr_array, items, count_, add)                     DN_PArrayAddArray((ptr_array)->data, &(ptr_array)->count, (ptr_array)->max, items, count_, add)
 #define                                   DN_IArrayAddArrayArena(ptr_array, arena, items, count_, add)         DN_PArrayAddArrayArena((ptr_array)->data, &(ptr_array)->count, &(ptr_array)->max, arena, items, count_, add)
 #define                                   DN_IArrayAddArrayPool(ptr_array, pool, items, count_, add)           DN_PArrayAddArrayPool((ptr_array)->data, &(ptr_array)->count, &(ptr_array)->max, pool, items, count_, add)
+#define                                   DN_IArrayAddArrayHeap(ptr_array, heap, items, count_, add)           DN_PArrayAddArrayHeap((ptr_array)->data, &(ptr_array)->count, &(ptr_array)->max, heap, items, count_, add)
 #define                                   DN_IArrayAdd(ptr_array, item, add)                                   DN_PArrayAdd((ptr_array)->data, &(ptr_array)->count, (ptr_array)->max, item, add)
 #define                                   DN_IArrayAddArena(ptr_array, arena, item, add)                       DN_PArrayAddArena((ptr_array)->data, &(ptr_array)->count, &(ptr_array)->max, arena, item, add)
 #define                                   DN_IArrayAddPool(ptr_array, pool, item, add)                         DN_PArrayAddPool((ptr_array)->data, &(ptr_array)->count, &(ptr_array)->max, pool, item, add)
+#define                                   DN_IArrayAddHeap(ptr_array, heap, item, add)                         DN_PArrayAddHeap((ptr_array)->data, &(ptr_array)->count, &(ptr_array)->max, heap, item, add)
 #define                                   DN_IArrayAppendArray(ptr_array, items, count_)                       DN_PArrayAppendArray((ptr_array)->data, &(ptr_array)->count, (ptr_array)->max, items, count_)
 #define                                   DN_IArrayAppend(ptr_array, item)                                     DN_PArrayAppend((ptr_array)->data, &(ptr_array)->count, (ptr_array)->max, item)
 #define                                   DN_IArrayAppendArena(ptr_array, arena, item)                         DN_PArrayAppendArena((ptr_array)->data, &(ptr_array)->count, &(ptr_array)->max, arena, item)
 #define                                   DN_IArrayAppendPool(ptr_array, pool, item)                           DN_PArrayAppendPool((ptr_array)->data, &(ptr_array)->count, &(ptr_array)->max, pool, item)
+#define                                   DN_IArrayAppendHeap(ptr_array, heap, item)                           DN_PArrayAppendHeap((ptr_array)->data, &(ptr_array)->count, &(ptr_array)->max, heap, item)
 #define                                   DN_IArrayAppendAssert(ptr_array, item)                               DN_PArrayAppendAssert((ptr_array)->data, &(ptr_array)->count, (ptr_array)->max, item)
 #define                                   DN_IArrayPrependArray(ptr_array, items, count_)                      DN_PArrayPrependArray((ptr_array)->data, &(ptr_array)->count, (ptr_array)->max, items, count_)
 #define                                   DN_IArrayPrepend(ptr_array, item)                                    DN_PArrayPrepend((ptr_array)->data, &(ptr_array)->count, (ptr_array)->max, item)
 #define                                   DN_IArrayPrependArena(ptr_array, arena, item)                        DN_PArrayPrependArena((ptr_array)->data, &(ptr_array)->count, &(ptr_array)->max, arena, item)
 #define                                   DN_IArrayPrependPool(ptr_array, pool, item)                          DN_PArrayPrependPool((ptr_array)->data, &(ptr_array)->count, &(ptr_array)->max, pool, item)
+#define                                   DN_IArrayPrependHeap(ptr_array, heap, item)                          DN_PArrayPrependHeap((ptr_array)->data, &(ptr_array)->count, &(ptr_array)->max, heap, item)
 #define                                   DN_IArrayEraseRange(ptr_array, begin_index, count_, erase)           DN_PArrayEraseRange((ptr_array)->data, &(ptr_array)->count, begin_index, count_, erase)
 #define                                   DN_IArrayErase(ptr_array, index, erase)                              DN_PArrayErase((ptr_array)->data, &(ptr_array)->count, index, erase)
 #define                                   DN_IArrayInsertArray(ptr_array, index, items, count_)                DN_PArrayInsertArray((ptr_array)->data, &(ptr_array)->count, (ptr_array)->max, index, items, count_)
@@ -4503,17 +4765,13 @@ DN_API DN_RaycastV2            DN_RaycastLineIntersectV2                        
 #define                                   DN_IArrayPopFront(ptr_array, count_)                                 DN_PArrayPopFront((ptr_array)->data, &(ptr_array)->count, (ptr_array)->max, count_)
 #define                                   DN_IArrayPopBack(ptr_array, count_)                                  DN_PArrayPopBack((ptr_array)->data, &(ptr_array)->count, (ptr_array)->max, count_)
 
-// NOTE: Slices
-//
-//   Fixed size container allocated up front that have a `T *data` and `DN_USize count` elements.
-//
-//   API
-//     AllocArena: Allocates the container with the requested `count` elements
-//
-#define                                   DN_ISliceAllocArena(slice_ptr, count_, zmem, arena)                  (DN_CppDeclType(&((slice_ptr)->data[0])))DN_SliceAllocArena((void **)&((slice_ptr)->data), &((slice_ptr)->count), count_, sizeof((slice_ptr)->data[0]), alignof(DN_CppDeclType((slice_ptr)->data[0])), zmem, arena)
-
-
-DN_API void*                              DN_SliceAllocArena             (void **data, DN_USize *slice_size_field, DN_USize count, DN_USize elem_size, DN_U8 align, DN_ZMem zmem, DN_Arena *arena);
+#define                                   DN_CArraySet(dest_array, src_item)           for (DN_USize index = 0; index < DN_ArrayCountU(dest_array); index++) { (dest_array)[index] = (src_item); }
+#define                                   DN_CArrayZero(dest_array)                    DN_Memset(dest_array, 0, sizeof(dest_array[0]) * DN_ArrayCountU(dest_array))
+#define                                   DN_CArrayCopy(dest_array, src_array)         do { \
+                                                                                         DN_StaticTypeEq((dest_array)[0], (src_array)[0]); \
+                                                                                         DN_StaticAssert(DN_ArrayCountU(dest_array) == DN_ArrayCountU(src_array)); \
+                                                                                         DN_Memcpy((dest_array), (src_array), sizeof((dest_array)[0]) * DN_ArrayCountU(dest_array)); \
+                                                                                       } while (0)
 
 DN_API DN_ArrayFindResult                 DN_ArrayFind                   (void *data, DN_USize count, DN_USize elem_size, void const *find, DN_ArrayFindEqFunc *eq_func);
 DN_API DN_ArrayFindResult                 DN_ArrayFindMemEq              (void *data, DN_USize count, DN_USize elem_size, void const *find);
@@ -4523,22 +4781,15 @@ DN_API void*                              DN_ArrayPopBack                (void *
 DN_API DN_ArrayEraseResult                DN_ArrayEraseRange             (void *data, DN_USize *count, DN_USize elem_size, DN_USize begin_index, DN_ISize erase_count, DN_ArrayErase erase);
 DN_API void*                              DN_ArrayMakeArray              (void *data, DN_USize *count, DN_USize max, DN_USize elem_size, DN_USize make_count, DN_ZMem z_mem);
 DN_API void*                              DN_ArrayMakeArrayAssert        (void *data, DN_USize *count, DN_USize max, DN_USize elem_size, DN_USize make_count, DN_ZMem z_mem, DN_CallSite call_site);
-DN_API void*                              DN_ArrayMakeArrayArena         (void **data, DN_USize *count, DN_USize *max, DN_USize elem_size, DN_Arena *arena, DN_USize make_count, DN_ZMem z_mem);
-DN_API void*                              DN_ArrayMakeArrayPool          (void **data, DN_USize *count, DN_USize *max, DN_USize elem_size, DN_Pool *pool, DN_USize make_count, DN_ZMem z_mem);
+DN_API void*                              DN_ArrayMakeArrayAllocator     (void **data, DN_USize *count, DN_USize *max, DN_USize elem_size, DN_Allocator allocator, DN_USize make_count, DN_ZMem z_mem);
 DN_API void*                              DN_ArrayAddArray               (void *data, DN_USize *count, DN_USize max, DN_USize elem_size, void const *elems, DN_USize elems_count, DN_AddType add);
 DN_API void*                              DN_ArrayAddArrayAssert         (void *data, DN_USize *count, DN_USize max, DN_USize elem_size, void const *elems, DN_USize elems_count, DN_AddType add, DN_CallSite call_site);
-DN_API void*                              DN_ArrayAddArrayArena          (void **data, DN_USize *count, DN_USize *max, DN_USize elem_size, void const *elems, DN_USize elems_count, DN_Arena *arena, DN_AddType add);
-DN_API void*                              DN_ArrayAddArrayPool           (void **data, DN_USize *count, DN_USize *max, DN_USize elem_size, void const *elems, DN_USize elems_count, DN_Pool *pool, DN_AddType add);
-DN_API bool                               DN_ArrayResizePool             (void **data, DN_USize *count, DN_USize *max, DN_USize elem_size, DN_Pool *pool, DN_USize new_max);
-DN_API bool                               DN_ArrayResizeArena            (void **data, DN_USize *count, DN_USize *max, DN_USize elem_size, DN_Arena *arena, DN_USize new_max);
-DN_API bool                               DN_ArrayReservePool            (void **data, DN_USize *max, DN_USize elem_size, DN_Pool *pool, DN_USize new_max);
-DN_API bool                               DN_ArrayReserveArena           (void **data, DN_USize *max, DN_USize elem_size, DN_Arena *arena, DN_USize new_max);
-DN_API bool                               DN_ArrayPreparePool            (void **data, DN_USize count, DN_USize *max, DN_USize elem_size, DN_Pool *pool, DN_USize add_count);
-DN_API bool                               DN_ArrayPrepareArena           (void **data, DN_USize count, DN_USize *max, DN_USize elem_size, DN_Arena *arena, DN_USize add_count);
-DN_API DN_USize                           DN_ArrayCopyPtrArena           (void **data, void const *src, DN_USize count, DN_USize elem_size, DN_Arena *arena);
-DN_API DN_USize                           DN_ArrayCopyPtrArenaAssert     (void **data, void const *src, DN_USize count, DN_USize elem_size, DN_Arena *arena, DN_CallSite call_site);
-DN_API DN_USize                           DN_ArrayCopyPtrPool            (void **data, void const *src, DN_USize count, DN_USize elem_size, DN_Pool *pool);
-DN_API DN_USize                           DN_ArrayCopyPtrPoolAssert      (void **data, void const *src, DN_USize count, DN_USize elem_size, DN_Pool *pool, DN_CallSite call_site);
+DN_API void*                              DN_ArrayAddArrayAllocator      (void **data, DN_USize *count, DN_USize *max, DN_USize elem_size, DN_Allocator allocator, void const *elems, DN_USize elems_count, DN_AddType add);
+DN_API bool                               DN_ArrayResizeAllocator        (void **data, DN_USize *count, DN_USize *max, DN_USize elem_size, DN_Allocator allocator, DN_USize new_max);
+DN_API bool                               DN_ArrayReserveAllocator       (void **data, DN_USize *max, DN_USize elem_size, DN_Allocator allocator, DN_USize new_max);
+DN_API bool                               DN_ArrayPrepareAllocator       (void **data, DN_USize count, DN_USize *max, DN_USize elem_size, DN_Allocator allocator, DN_USize add_count);
+DN_API DN_USize                           DN_ArrayCopyPtrAllocator       (void **data, void const *src, DN_USize count, DN_USize elem_size, DN_Allocator allocator);
+DN_API DN_USize                           DN_ArrayCopyPtrAllocatorAssert (void **data, void const *src, DN_USize count, DN_USize elem_size, DN_Allocator allocator, DN_CallSite call_site);
 
 #if defined (__cplusplus)
 template <typename T> DN_ArrayFindResult  DN_TArrayFind                  (T *data, DN_USize count, void const *find, DN_ArrayFindEqFunc *eq_func);
@@ -4553,32 +4804,15 @@ template <typename T> T*                  DN_TArrayMakeArrayAssertZ      (T *dat
 template <typename T> T*                  DN_TArrayMakeArrayAssertNoZ    (T *data, DN_USize *count, DN_USize max, DN_USize make_count, DN_CallSite call_site);
 template <typename T> T*                  DN_TArrayAddArray              (T *data, DN_USize *count, DN_USize max, T const *elems, DN_USize elems_count, DN_AddType add);
 template <typename T> T*                  DN_TArrayAddArrayAssert        (T *data, DN_USize *count, DN_USize max, T const *elems, DN_USize elems_count, DN_AddType add, DN_CallSite call_site);
-template <typename T> T*                  DN_TArrayMakeArrayArena        (T **data, DN_USize *count, DN_USize *max, DN_Arena *arena, DN_USize make_count, DN_ZMem z_mem);
-template <typename T> T*                  DN_TArrayMakeArrayArenaZ       (T **data, DN_USize *count, DN_USize *max, DN_Arena *arena, DN_USize make_count);
-template <typename T> T*                  DN_TArrayMakeArrayArenaNoZ     (T **data, DN_USize *count, DN_USize *max, DN_Arena *arena, DN_USize make_count);
-template <typename T> T*                  DN_TArrayMakeArrayPool         (T **data, DN_USize *count, DN_USize *max, DN_Pool *pool, DN_USize make_count, DN_ZMem z_mem);
-template <typename T> T*                  DN_TArrayMakeArrayPoolZ        (T **data, DN_USize *count, DN_USize *max, DN_Pool *pool, DN_USize make_count);
-template <typename T> T*                  DN_TArrayMakeArrayPoolNoZ      (T **data, DN_USize *count, DN_USize *max, DN_Pool *pool, DN_USize make_count);
-template <typename T> T*                  DN_TArrayAddArrayArena         (T **data, DN_USize *count, DN_USize *max, DN_Arena *arena, T const *elems, DN_USize elems_count, DN_AddType add);
-template <typename T> T*                  DN_TArrayAddArrayPool          (T **data, DN_USize *count, DN_USize *max, DN_Pool *pool, T const *elems, DN_USize elems_count, DN_AddType add);
-template <typename T> T*                  DN_TArrayMakeArena             (T **data, DN_USize *count, DN_USize *max, DN_Arena *arena, DN_ZMem z_mem);
-template <typename T> T*                  DN_TArrayMakeArenaZ            (T **data, DN_USize *count, DN_USize *max, DN_Arena *arena);
-template <typename T> T*                  DN_TArrayMakeArenaNoZ          (T **data, DN_USize *count, DN_USize *max, DN_Arena *arena);
-template <typename T> T*                  DN_TArrayMakePool              (T **data, DN_USize *count, DN_USize *max, DN_Pool *pool, DN_ZMem z_mem);
-template <typename T> T*                  DN_TArrayMakePoolZ             (T **data, DN_USize *count, DN_USize *max, DN_Pool *pool);
-template <typename T> T*                  DN_TArrayMakePoolNoZ           (T **data, DN_USize *count, DN_USize *max, DN_Pool *pool);
-template <typename T> T*                  DN_TArrayAddArena              (T **data, DN_USize *count, DN_USize *max, DN_Arena *arena, T const *elems, DN_USize elems_count, DN_AddType add);
-template <typename T> T*                  DN_TArrayAddPool               (T **data, DN_USize *count, DN_USize *max, DN_Pool *pool, T const *elems, DN_USize elems_count, DN_AddType add);
-template <typename T> bool                DN_TArrayResizePool            (T **data, DN_USize *count, DN_USize *max, DN_Pool *pool, DN_USize new_max);
-template <typename T> bool                DN_TArrayResizeArena           (T **data, DN_USize *count, DN_USize *max, DN_Arena *arena, DN_USize new_max);
-template <typename T> bool                DN_TArrayReservePool           (T **data, DN_USize *max, DN_Pool *pool, DN_USize new_max);
-template <typename T> bool                DN_TArrayReserveArena          (T **data, DN_USize *max, DN_Pool *pool, DN_USize new_max);
-template <typename T> bool                DN_TArrayPreparePool           (T **data, DN_USize count, DN_USize *max, DN_Pool *pool, DN_USize add_count);
-template <typename T> bool                DN_TArrayPrepareArena          (T **data, DN_USize count, DN_USize *max, DN_Arena *pool, DN_USize add_count);
-template <typename T> DN_USize            DN_TArrayCopyPtrArena          (T **data, T const *src, DN_USize count, DN_Arena *arena);
-template <typename T> DN_USize            DN_TArrayCopyPtrArenaAssert    (T **data, T const *src, DN_USize count, DN_Arena *arena, DN_CallSite call_site);
-template <typename T> DN_USize            DN_TArrayCopyPtrPool           (T **data, T const *src, DN_USize count, DN_Pool *pool);
-template <typename T> DN_USize            DN_TArrayCopyPtrPoolAssert     (T **data, T const *src, DN_USize count, DN_Pool *pool, DN_CallSite call_site);
+template <typename T> T*                  DN_TArrayMakeArrayAllocator    (T **data, DN_USize *count, DN_USize *max, DN_Allocator allocator, DN_USize make_count, DN_ZMem z_mem);
+template <typename T> T*                  DN_TArrayMakeArrayAllocatorZ   (T **data, DN_USize *count, DN_USize *max, DN_Allocator allocator, DN_USize make_count);
+template <typename T> T*                  DN_TArrayMakeArrayAllocatorNoZ (T **data, DN_USize *count, DN_USize *max, DN_Allocator allocator, DN_USize make_count);
+template <typename T> T*                  DN_TArrayAddArrayAllocator     (T **data, DN_USize *count, DN_USize *max, DN_Allocator allocator, T const *elems, DN_USize elems_count, DN_AddType add);
+template <typename T> bool                DN_TArrayResizeAllocator       (T **data, DN_USize *count, DN_USize *max, DN_Allocator allocator, DN_USize new_max);
+template <typename T> bool                DN_TArrayReserveAllocator      (T **data, DN_USize *max, DN_Allocator allocator, DN_USize new_max);
+template <typename T> bool                DN_TArrayPrepareAllocator      (T **data, DN_USize count, DN_USize *max, DN_Allocator allocator, DN_USize add_count);
+template <typename T> DN_USize            DN_TArrayCopyPtrAllocator      (T **data, T const *src, DN_USize count, DN_Allocator allocator);
+template <typename T> DN_USize            DN_TArrayCopyPtrAllocatorAssert(T **data, T const *src, DN_USize count, DN_Allocator allocator, DN_CallSite call_site);
 #endif
 
 DN_API bool                               DN_RingHasSpace                        (DN_Ring const *ring, DN_U64 size);
@@ -4669,12 +4903,12 @@ DN_API DN_U32                 DN_HTableHashFuncMurmur3KeyStr8 (void const* key, 
 DN_API bool                   DN_HTableKeyEqFuncMemcmp        (void const* lhs, void const* rhs, DN_USize size);
 DN_API bool                   DN_HTableKeyEqFuncStr8Eq        (void const* lhs, void const* rhs, DN_USize size);
 
-#define                       DN_HTableInitArgsDefault(KeyValueT, kvs_ptr, HashField, KeyField, ValueField) DN_HTableInitArgsDefault_(DN_Cast(void **)&kvs_ptr, sizeof(*kvs_ptr), offsetof(KeyValueT, HashField), sizeof(kvs_ptr->KeyField), offsetof(KeyValueT, KeyField), sizeof(kvs_ptr->ValueField), offsetof(KeyValueT, ValueField))
-DN_API DN_HTableInitArgs      DN_HTableInitArgsDefault_      (void** kvs, DN_USize size_of_kvs, DN_USize offset_of_hash, DN_USize size_of_key, DN_USize offset_of_key, DN_USize size_of_value, DN_USize offset_of_value);
-DN_API DN_HTableInitResult    DN_HTableInitHeap              (DN_HTableInitArgs args, DN_Heap heap);
-DN_API DN_HTable              DN_HTableInitHeapAssert        (DN_HTableInitArgs args, DN_Heap heap);
-DN_API DN_HTableInitResult    DN_HTableInitPool              (DN_HTableInitArgs args, DN_Pool pool, DN_HTableDeallocPoolOnDeinit dealloc_pool);
-DN_API DN_HTable              DN_HTableInitPoolAssert        (DN_HTableInitArgs args, DN_Pool pool, DN_HTableDeallocPoolOnDeinit dealloc_pool);
+#define                       DN_HTableInitArgsDefault(KeyValueT, kvs_ptr, HashField, KeyField, ValueField) DN_HTableInitArgsDefaultRaw(DN_Cast(void **)&kvs_ptr, sizeof(*kvs_ptr), offsetof(KeyValueT, HashField), sizeof(kvs_ptr->KeyField), offsetof(KeyValueT, KeyField), sizeof(kvs_ptr->ValueField), offsetof(KeyValueT, ValueField))
+DN_API DN_HTableInitArgs      DN_HTableInitArgsDefaultRaw    (void** kvs, DN_USize size_of_kvs, DN_USize offset_of_hash, DN_USize size_of_key, DN_USize offset_of_key, DN_USize size_of_value, DN_USize offset_of_value);
+DN_API DN_HTableInitResult    DN_HTableInitHeap              (DN_HTableInitArgs args, DN_Heap *heap);
+DN_API DN_HTable              DN_HTableInitHeapAssert        (DN_HTableInitArgs args, DN_Heap *heap);
+DN_API DN_HTableInitResult    DN_HTableInitPool              (DN_HTableInitArgs args, DN_Pool *pool, DN_HTableDeallocPoolOnDeinit dealloc_pool);
+DN_API DN_HTable              DN_HTableInitPoolAssert        (DN_HTableInitArgs args, DN_Pool *pool, DN_HTableDeallocPoolOnDeinit dealloc_pool);
 DN_API void                   DN_HTableDeinit                (DN_HTable* table);
 
 DN_API DN_HTableLookupResult  DN_HTableLookup                (DN_HTable const* table, void const* key, DN_HTableAllowTombstone allow_tombstone);
@@ -4849,25 +5083,36 @@ DN_API DN_TestCore           DN_TestSuite                                       
 
 DN_API DN_MemDebuggerSnapshot DN_MemDebuggerSnapshotMake                                         (DN_MemDebugger *debugger, DN_Arena *arena);
 DN_API bool                   DN_MemDebuggerSnapshotPtrDataQSortComparePtrLT                     (void const *lhs, void const *rhs, void*);
-DN_API void                   DN_MemDebuggerAlloc_                                               (DN_MemDebugger *debugger, void *ptr, DN_USize size, bool alloc_can_leak, DN_CallSite call_site);
+DN_API bool                   DN_MemDebuggerSnapshotPtrDataQSortCompareBytesLT                   (void const *lhs, void const *rhs, void *user_context);
+DN_API bool                   DN_MemDebuggerSnapshotPtrDataQSortCompareBytesGT                   (void const *lhs, void const *rhs, void *user_context);
+DN_API bool                   DN_MemDebuggerMemListSnapshotQSortCompareCommitGT                   (void const *lhs, void const *rhs, void *user_context);
+DN_API bool                   DN_MemDebuggerMemListAllocQSortCompareAllocSizeGT                     (void const *lhs, void const *rhs, void *user_context);
+DN_API void                   DN_MemDebuggerAlloc_                                               (DN_MemDebugger *debugger, void *ptr, DN_USize reserve, DN_USize commit, bool alloc_can_leak, DN_CallSite call_site);
 DN_API void                   DN_MemDebuggerDealloc_                                             (DN_MemDebugger *debugger, void *ptr);
 DN_API void                   DN_MemDebuggerDump_                                                (DN_MemDebugger *debugger);
 
-#if defined(DN_MEM_DEBUGGER)
-#define                      DN_MemDebuggerAlloc(debugger, ptr, size, alloc_can_leak, call_site) DN_MemDebuggerAlloc_(debugger, ptr, size, alloc_can_leak, call_site)
-#define                      DN_MemDebuggerDealloc(debugger, ptr)                                DN_MemDebuggerDealloc_(debugger, ptr)
-#define                      DN_MemDebuggerDump(debugger)                                        DN_MemDebuggerDump_(debugger)
+#if DN_MEM_DEBUGGER
+#define                       DN_MemDebuggerAlloc(debugger, ptr, reserve, commit, alloc_can_leak, call_site) DN_MemDebuggerAlloc_(debugger, ptr, reserve, commit, alloc_can_leak, call_site)
+#define                       DN_MemDebuggerDealloc(debugger, ptr)                                           DN_MemDebuggerDealloc_(debugger, ptr)
+#define                       DN_MemDebuggerDump(debugger)                                                   DN_MemDebuggerDump_(debugger)
 #else
-#define                      DN_MemDebuggerAlloc(debugger, ptr, size, alloc_can_leak, call_site) do { (void)ptr; (void)size; (void)alloc_can_leak; } while (0)
-#define                      DN_MemDebuggerDealloc(debugger, ptr)                                do { (void)ptr;                                   } while (0)
-#define                      DN_MemDebuggerDump(debugger)                                        do {                                              } while (0)
+#define                       DN_MemDebuggerAlloc(debugger, ptr, reserve, commit, alloc_can_leak, call_site) do { (void)ptr; (void)reserve; (void)commit; (void)alloc_can_leak; } while (0)
+#define                       DN_MemDebuggerDealloc(debugger, ptr)                                           do { (void)ptr;                                                    } while (0)
+#define                       DN_MemDebuggerDump(debugger)                                                   do {                                                               } while (0)
 #endif
 
 #if DN_WITH_OS
-DN_API DN_Str8               DN_OS_Str8FromStr8BuilderHeap                                     (DN_Str8Builder const *builder);
-DN_API void                  DN_OS_LogPrintFV                                                  (DN_LogTypeParam type, void *user_data, DN_CallSite call_site, DN_LogFlags flags, DN_FMT_ATTRIB char const *fmt, va_list args);
-DN_API void                  DN_OS_LogPrintF                                                   (DN_LogTypeParam type, void *user_data, DN_CallSite call_site, DN_LogFlags flags, DN_FMT_ATTRIB char const *fmt, ...);
-DN_API void                  DN_OS_SetLogPrintFuncToOS                                         ();
+DN_API DN_Str8                DN_OS_Str8FromStackTraceNowHeap                                   (DN_U16 limit, DN_U16 skip);
+#else
+#define                       DN_OS_Str8FromStackTraceNowHeap(...)                              {}
+#endif
+
+#if DN_WITH_OS
+DN_API DN_Str8                DN_OS_Str8FromStr8BuilderHeap                                     (DN_Str8Builder const *builder);
+
+DN_API void                   DN_OS_LogPrintFV                                                  (DN_LogTypeParam type, void *user_data, DN_CallSite call_site, DN_LogFlags flags, DN_FMT_ATTRIB char const *fmt, va_list args);
+DN_API void                   DN_OS_LogPrintF                                                   (DN_LogTypeParam type, void *user_data, DN_CallSite call_site, DN_LogFlags flags, DN_FMT_ATTRIB char const *fmt, ...);
+DN_API void                   DN_OS_SetLogPrintFuncToOS                                         ();
 
 // NOTE: Logger
 // Overview
@@ -4954,24 +5199,27 @@ DN_API DN_U64                    DN_OS_DateLocalUnixTimeSFromUnixTimeS          
 DN_API void                      DN_OS_GenBytesSecure                                          (void *buffer, DN_U32 size);
 DN_API bool                      DN_OS_SetEnvVar                                               (DN_Str8 name, DN_Str8 value);
 DN_API DN_OSDiskSpace            DN_OS_DiskSpace                                               (DN_Str8 path);
+DN_API DN_OSMemoryInfo           DN_OS_MemoryInfo                                              ();
 DN_API DN_Str8                   DN_OS_ExePath                                                 (DN_Arena *arena);
 DN_API DN_Str8                   DN_OS_ExeDir                                                  (DN_Arena *arena);
-DN_API void                      DN_OS_OpenUrl                                                 (DN_Str8 url);
+DN_API void                      DN_OS_OpenInDefaultApp                                        (DN_Str8 url);
 DN_API void                      DN_OS_SleepMs                                                 (DN_UInt milliseconds);
+DN_API bool                      DN_OS_OnceEveryS                                              (DN_U64 *tsc, DN_U64 interval_s);
 
 DN_API DN_U64                    DN_OS_PerfCounterNow                                          ();
 DN_API DN_U64                    DN_OS_PerfCounterFrequency                                    ();
-DN_API DN_F64                    DN_OS_PerfCounterS                                            (DN_U64 begin, uint64_t end);
-DN_API DN_F64                    DN_OS_PerfCounterMs                                           (DN_U64 begin, uint64_t end);
-DN_API DN_F64                    DN_OS_PerfCounterUs                                           (DN_U64 begin, uint64_t end);
-DN_API DN_F64                    DN_OS_PerfCounterNs                                           (DN_U64 begin, uint64_t end);
+DN_API DN_F64                    DN_OS_PerfCounterS                                            (DN_U64 begin, DN_U64 end);
+DN_API DN_F64                    DN_OS_PerfCounterMs                                           (DN_U64 begin, DN_U64 end);
+DN_API DN_F64                    DN_OS_PerfCounterUs                                           (DN_U64 begin, DN_U64 end);
+DN_API DN_F64                    DN_OS_PerfCounterNs                                           (DN_U64 begin, DN_U64 end);
+
 DN_API DN_OSTimer                DN_OS_TimerBegin                                              ();
 DN_API void                      DN_OS_TimerEnd                                                (DN_OSTimer *timer);
 DN_API DN_F64                    DN_OS_TimerS                                                  (DN_OSTimer timer);
 DN_API DN_F64                    DN_OS_TimerMs                                                 (DN_OSTimer timer);
 DN_API DN_F64                    DN_OS_TimerUs                                                 (DN_OSTimer timer);
 DN_API DN_F64                    DN_OS_TimerNs                                                 (DN_OSTimer timer);
-DN_API DN_U64                    DN_OS_EstimateTscPerSecond                                    (uint64_t duration_ms_to_gauge_tsc_frequency);
+DN_API DN_U64                    DN_OS_EstimateTscPerSecond                                    (DN_U64 duration_ms_to_gauge_tsc_frequency);
 
 // NOTE: OS File
 // Overview
@@ -5036,12 +5284,18 @@ DN_API bool                      DN_OS_FileWriteAllSafeF                      (D
 
 DN_API DN_Str8                   DN_OS_Str8FromPathInfoType                   (DN_OSPathInfoType type);
 DN_API DN_OSPathInfo             DN_OS_PathInfo                               (DN_Str8 path);
+DN_API bool                      DN_OS_PathInfoFileHasChanged                 (DN_OSPathInfo lhs, DN_OSPathInfo rhs);
 DN_API bool                      DN_OS_PathIsOlderThan                        (DN_Str8 file, DN_Str8 check_against);
-DN_API bool                      DN_OS_PathDelete                             (DN_Str8 path);
+DN_API DN_OSPathResult           DN_OS_PathCanonicalise                       (DN_Arena *arena, DN_Str8 path, DN_ErrSink *error);
+DN_API DN_OSPathResult           DN_OS_PathRelativeTo                         (DN_Arena *arena, DN_Str8 from, DN_Str8 to);
+DN_API bool                      DN_OS_PathIsRelative                         (DN_Str8 path);
 DN_API bool                      DN_OS_PathIsFile                             (DN_Str8 path);
 DN_API bool                      DN_OS_PathIsDir                              (DN_Str8 path);
+DN_API bool                      DN_OS_PathDelete                             (DN_Str8 path);
 DN_API bool                      DN_OS_PathMakeDir                            (DN_Str8 path);
 DN_API bool                      DN_OS_PathIterateDir                         (DN_Str8 path, DN_OSDirIterator *it);
+DN_API bool                      DN_OS_PathWatchFileHasChanged                (DN_OSPathWatchFile *watch, DN_Str8 path, DN_OSPathWatchFileAcceptChange accept);
+DN_API void                      DN_OS_PathWatchFileAcceptChange              (DN_OSPathWatchFile *watch);
 
 DN_API void                      DN_OS_Exit                                   (int32_t exit_code);
 DN_API DN_OSExecArgs             DN_OS_ExecArgsDefault                        ();
@@ -5267,13 +5521,6 @@ DN_API void DN_OS_PrintLnFVStyle       (DN_OSPrintDest dest, DN_LogStyle style, 
 
 // NOTE: Template implementations
 #if defined(__cplusplus)
-template <typename T> T *DN_MemCopyObjT(T *dest, T const *src, DN_USize count)
-{
-  T* result = dest;
-  DN_Memcpy(dest, src, sizeof(T) * count);
-  return result;
-}
-
 template <typename T>
 DN_ArrayFindResult DN_TArrayFind(T *data, DN_USize count, void const *find, DN_ArrayFindEqFunc *eq_func)
 {
@@ -5359,189 +5606,69 @@ T *DN_TArrayAddArrayAssert(T *data, DN_USize *count, DN_USize max, T const *elem
 }
 
 template <typename T>
-T *DN_TArrayMakeArrayArena(T **data, DN_USize *count, DN_USize *max, DN_Arena *arena, DN_USize make_count, DN_ZMem z_mem)
+T *DN_TArrayMakeArrayAllocator(T **data, DN_USize *count, DN_USize *max, DN_Allocator allocator, DN_USize make_count, DN_ZMem z_mem)
 {
-  T *result = DN_Cast(T *)DN_ArrayMakeArrayArena(DN_Cast(void **)data, count, max, sizeof(**data), arena, make_count, z_mem);
+  T *result = DN_Cast(T *)DN_ArrayMakeArrayAllocator(DN_Cast(void **)data, count, max, sizeof(**data), allocator, make_count, z_mem);
   return result;
 }
 
 template <typename T>
-T *DN_TArrayMakeArrayArenaZ(T **data, DN_USize *count, DN_USize *max, DN_Arena *arena, DN_USize make_count)
+T *DN_TArrayMakeArrayAllocatorZ(T **data, DN_USize *count, DN_USize *max, DN_Allocator allocator, DN_USize make_count)
 {
-  T *result = DN_TArrayMakeArrayArena(data, count, max, arena, make_count, DN_ZMem_Yes);
+  T *result = DN_TArrayMakeArrayAllocator(data, count, max, allocator, make_count, DN_ZMem_Yes);
   return result;
 }
 
 template <typename T>
-T *DN_TArrayMakeArrayArenaNoZ(T **data, DN_USize *count, DN_USize *max, DN_Arena *arena, DN_USize make_count)
+T *DN_TArrayMakeArrayAllocatorNoZ(T **data, DN_USize *count, DN_USize *max, DN_Allocator allocator, DN_USize make_count)
 {
-  T *result = DN_TArrayMakeArrayArena(data, count, max, arena, make_count, DN_ZMem_No);
+  T *result = DN_TArrayMakeArrayAllocator(data, count, max, allocator, make_count, DN_ZMem_No);
   return result;
 }
 
 template <typename T>
-T *DN_TArrayMakeArrayPool(T **data, DN_USize *count, DN_USize *max, DN_Pool *pool, DN_USize make_count, DN_ZMem z_mem)
+T *DN_TArrayAddArrayAllocator(T **data, DN_USize *count, DN_USize *max, DN_Allocator allocator, T const *elems, DN_USize elems_count, DN_AddType add)
 {
-  T *result = DN_Cast(T *)DN_ArrayMakeArrayPool(DN_Cast(void **)data, count, max, sizeof(**data), pool, make_count, z_mem);
+  T *result = DN_Cast(T *)DN_ArrayAddArrayAllocator(DN_Cast(void **)data, count, max, sizeof(**data), allocator, elems, elems_count, add);
   return result;
 }
 
 template <typename T>
-T *DN_TArrayMakeArrayPoolZ(T **data, DN_USize *count, DN_USize *max, DN_Pool *pool, DN_USize make_count)
+bool DN_TArrayResizeAllocator(T **data, DN_USize *count, DN_USize *max, DN_Allocator allocator, DN_USize new_max)
 {
-  T *result = DN_TArrayMakeArrayPool(data, count, max, pool, make_count, DN_ZMem_Yes);
+  bool result = DN_ArrayResizeAllocator(DN_Cast(void **)data, count, max, sizeof(**data), allocator, new_max);
   return result;
 }
 
 template <typename T>
-T *DN_TArrayMakeArrayPoolNoZ(T **data, DN_USize *count, DN_USize *max, DN_Pool *pool, DN_USize make_count)
+bool DN_TArrayReserveAllocator(T **data, DN_USize *max, DN_Allocator allocator, DN_USize new_max)
 {
-  T *result = DN_TArrayMakeArrayPool(data, count, max, pool, make_count, DN_ZMem_No);
+  bool result = DN_ArrayReserveAllocator(DN_Cast(void **)data, max, sizeof(**data), allocator, new_max);
   return result;
 }
 
 template <typename T>
-T *DN_TArrayAddArrayArena(T **data, DN_USize *count, DN_USize *max, DN_Arena *arena, T const *elems, DN_USize elems_count, DN_AddType add)
+bool DN_TArrayPrepareAllocator(T **data, DN_USize count, DN_USize *max, DN_Allocator allocator, DN_USize add_count)
 {
-  T *result = DN_Cast(T *)DN_ArrayAddArrayArena(DN_Cast(void **)data, count, max, sizeof(**data), arena, elems, elems_count, add);
+  bool result = DN_ArrayPrepareAllocator(DN_Cast(void **)data, count, max, sizeof(**data), allocator, add_count);
   return result;
 }
 
 template <typename T>
-T *DN_TArrayAddArrayPool(T **data, DN_USize *count, DN_USize *max, DN_Pool *pool, T const *elems, DN_USize elems_count, DN_AddType add)
+DN_USize DN_TArrayCopyPtrAllocator(T **data, T const *src, DN_USize count, DN_Allocator allocator)
 {
-  T *result = DN_Cast(T *)DN_ArrayAddArrayPool(DN_Cast(void **)data, count, max, sizeof(**data), pool, elems, elems_count, add);
+  DN_USize result = DN_ArrayCopyPtrAllocator(DN_Cast(void **)data, src, count, sizeof(T), allocator);
   return result;
 }
 
 template <typename T>
-T *DN_TArrayMakeArena(T **data, DN_USize *count, DN_USize *max, DN_Arena *arena, DN_ZMem z_mem)
+DN_USize DN_TArrayCopyPtrAllocatorAssert(T **data, T const *src, DN_USize count, DN_Allocator allocator, DN_CallSite call_site)
 {
-  T *result = DN_TArrayMakeArrayArena(data, count, max, arena, 1, z_mem);
-  return result;
-}
-
-template <typename T>
-T *DN_TArrayMakeArenaZ(T **data, DN_USize *count, DN_USize *max, DN_Arena *arena)
-{
-  T *result = DN_TArrayMakeArrayArena(data, count, max, arena, 1, DN_ZMem_Yes);
-  return result;
-}
-
-template <typename T>
-T *DN_TArrayMakeArenaNoZ(T **data, DN_USize *count, DN_USize *max, DN_Arena *arena)
-{
-  T *result = DN_TArrayMakeArrayArena(data, count, max, arena, 1, DN_ZMem_No);
-  return result;
-}
-
-template <typename T>
-T *DN_TArrayMakePool(T **data, DN_USize *count, DN_USize *max, DN_Pool *pool, DN_ZMem z_mem)
-{
-  T *result = DN_TArrayMakeArrayPool(data, count, max, pool, 1, z_mem);
-  return result;
-}
-
-template <typename T>
-T *DN_TArrayMakePoolZ(T **data, DN_USize *count, DN_USize *max, DN_Pool *pool)
-{
-  T *result = DN_TArrayMakeArrayPool(data, count, max, pool, 1, DN_ZMem_Yes);
-  return result;
-}
-
-template <typename T>
-T *DN_TArrayMakePoolNoZ(T **data, DN_USize *count, DN_USize *max, DN_Pool *pool)
-{
-  T *result = DN_TArrayMakeArrayPool(data, count, max, pool, 1, DN_ZMem_No);
-  return result;
-}
-
-template <typename T>
-T *DN_TArrayAddArena(T **data, DN_USize *count, DN_USize *max, DN_Arena *arena, T const *elems, DN_USize elems_count, DN_AddType add)
-{
-  T *result = DN_TArrayAddArrayArena(data, count, max, arena, elems, elems_count, add);
-  return result;
-}
-
-template <typename T>
-T *DN_TArrayAddPool(T **data, DN_USize *count, DN_USize *max, DN_Pool *pool, T const *elems, DN_USize elems_count, DN_AddType add)
-{
-  T *result = DN_TArrayAddArrayPool(data, count, max, pool, elems, elems_count, add);
-  return result;
-}
-
-template <typename T>
-bool DN_TArrayResizePool(T **data, DN_USize *count, DN_USize *max, DN_Pool *pool, DN_USize new_max)
-{
-  bool result = DN_ArrayResizePool(DN_Cast(void **)data, count, max, sizeof(**data), pool, new_max);
-  return result;
-}
-
-template <typename T>
-bool DN_TArrayResizeArena(T **data, DN_USize *count, DN_USize *max, DN_Arena *arena, DN_USize new_max)
-{
-  bool result = DN_ArrayResizeArena(DN_Cast(void **)data, count, max, sizeof(**data), arena, new_max);
-  return result;
-}
-
-template <typename T>
-bool DN_TArrayReservePool(T **data, DN_USize *max, DN_Pool *pool, DN_USize new_max)
-{
-  bool result = DN_ArrayReservePool(DN_Cast(void **)data, max, sizeof(**data), pool, new_max);
-  return result;
-}
-
-template <typename T>
-bool DN_TArrayReserveArena(T **data, DN_USize *max, DN_Arena *arena, DN_USize new_max)
-{
-  bool result = DN_ArrayReserveArena(DN_Cast(void **)data, max, sizeof(**data), arena, new_max);
-  return result;
-}
-
-template <typename T>
-bool DN_TArrayPreparePool(T **data, DN_USize count, DN_USize *max, DN_Pool *pool, DN_USize add_count)
-{
-  bool result = DN_ArrayPreparePool(DN_Cast(void **)data, count, max, sizeof(**data), pool, add_count);
-  return result;
-}
-
-template <typename T>
-bool DN_TArrayPrepareArena(T **data, DN_USize count, DN_USize *max, DN_Arena *arena, DN_USize add_count)
-{
-  bool result = DN_ArrayPrepareArena(DN_Cast(void **)data, count, max, sizeof(**data), arena, add_count);
-  return result;
-}
-
-template <typename T>
-DN_USize DN_TArrayCopyPtrArena(T **data, T const *src, DN_USize count, DN_Arena *arena)
-{
-  DN_USize result = DN_ArrayCopyPtrArena(DN_Cast(void **)data, src, count, sizeof(T), arena);
-  return result;
-}
-
-template <typename T>
-DN_USize DN_TArrayCopyPtrArenaAssert(T **data, T const *src, DN_USize count, DN_Arena *arena, DN_CallSite call_site)
-{
-  DN_USize result = DN_ArrayCopyPtrArenaAssert(DN_Cast(void **)data, src, count, sizeof(T), arena, call_site);
-  return result;
-}
-
-template <typename T>
-DN_USize DN_TArrayCopyPtrPool(T **data, T const *src, DN_USize count, DN_Pool *pool)
-{
-  DN_USize result = DN_ArrayCopyPtrPool(DN_Cast(void **)data, src, count, sizeof(T), pool);
-  return result;
-}
-
-template <typename T>
-DN_USize DN_TArrayCopyPtrPoolAssert(T **data, T const *src, DN_USize count, DN_Pool *pool, DN_CallSite call_site)
-{
-  DN_USize result = DN_ArrayCopyPtrPoolAssert(DN_Cast(void **)data, src, count, sizeof(T), pool, call_site);
+  DN_USize result = DN_ArrayCopyPtrAllocatorAssert(DN_Cast(void **)data, src, count, sizeof(T), allocator, call_site);
   return result;
 }
 #endif // defined(__cplusplus)
 
-#if DN_WITH_NET
 typedef enum DN_NETRequestType {
   DN_NETRequestType_Nil,
   DN_NETRequestType_HTTP,
@@ -5616,7 +5743,7 @@ struct DN_NETResponse
 typedef struct DN_NETRequest DN_NETRequest;
 struct DN_NETRequest
 {
-  DN_MemList        mem;
+  DN_MemList*       mem;
   DN_Arena          arena;
   DN_Arena          start_response_arena;
   DN_NETRequestType type;
@@ -5656,7 +5783,7 @@ struct DN_NETCore
 {
   char           *base;
   DN_U64          base_size;
-  DN_MemList      mem;
+  DN_MemList*     mem;
   DN_Arena        arena;
   DN_OSSemaphore  completion_sem;
   void           *context;
@@ -5669,20 +5796,23 @@ struct DN_NETCore
 //   object) in the core struct. On top of this is a asynchronous API provided to the caller along
 //   the lines of, do http/ws followed to dispatch a request followed by a blocking wait for
 //   response function.
-//
+
 // API
 //   DN_NET_ResponseHasFailed
 //     After a response has been dispatched via do http/ws the returned handle's status can be
 //     queried using this function. A request has failed if the `state` has returned
-//     `DN_NETResponseState_Error`, or the returned HTTP status code was `>= 400`.
+//     `DN_NETResponseState_Error`, or the returned HTTP status code was `>= 400`. You can either
+//     switch on the `response.state` or use this function to blanket identify failed requests.
 DN_Str8             DN_NET_Str8FromResponseState     (DN_NETResponseState state);
 DN_NETRequest *     DN_NET_RequestFromHandle         (DN_NETRequestHandle handle);
 DN_NETRequestHandle DN_NET_HandleFromRequest         (DN_NETRequest *request);
+bool                DN_NET_HandleEq                  (DN_NETRequestHandle lhs, DN_NETRequestHandle rhs);
 bool                DN_NET_ResponseHasFailed         (DN_NETResponse const* resp);
 bool                DN_NET_ResponseHasSucceeded      (DN_NETResponse const* resp);
 bool                DN_NET_ResponseIsReady           (DN_NETResponse const* resp);
 DN_Str8             DN_NET_Str8DiagnosticFromResponse(DN_NETResponse const* resp, DN_Arena *arena);
 
+#if DN_WITH_NET
 // NOTE: Internal functions for different networking implementations to use
 void                DN_NET_BaseInit             (DN_NETCore *net, char *base, DN_U64 base_size);
 DN_NETRequestHandle DN_NET_SetupRequest         (DN_NETRequest *request, DN_Str8 url, DN_Str8 method, DN_NETDoHTTPArgs const *args, DN_NETRequestType type);

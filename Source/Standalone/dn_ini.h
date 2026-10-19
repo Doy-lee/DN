@@ -49,7 +49,7 @@
 
      // NOTE: Calculate the number of bytes required to parse the buffer and make one single
      // allocation
-      DN_INICore ini               = DN_INI_ParseFromPtr(ini_buffer.data, ini_buffer.count, NULL, 0);
+     DN_INICore ini               = DN_INI_ParseFromPtr(ini_buffer.data, ini_buffer.count, NULL, 0);
      size_t     parse_buffer_size = ini.memory_required;
      char*      parse_buffer      = calloc(1, parse_buffer_size);
 

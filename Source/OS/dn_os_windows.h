@@ -103,6 +103,7 @@
   typedef WCHAR *          NWPSTR, *LPWSTR, *PWSTR;
   typedef const WCHAR*     LPCWSTR, *PCWSTR;
   typedef long             HRESULT;
+  typedef ULONGLONG        DWORDLONG;
 
   // NOTE: VirtualAlloc: Allocation Type
   #define MEM_RESERVE  0x00002000
@@ -600,6 +601,23 @@
   } PROCESS_MEMORY_COUNTERS;
   typedef PROCESS_MEMORY_COUNTERS *PPROCESS_MEMORY_COUNTERS;
 
+  typedef struct _PROCESS_MEMORY_COUNTERS_EX2 {
+      DWORD cb;
+      DWORD PageFaultCount;
+      SIZE_T PeakWorkingSetSize;
+      SIZE_T WorkingSetSize;
+      SIZE_T QuotaPeakPagedPoolUsage;
+      SIZE_T QuotaPagedPoolUsage;
+      SIZE_T QuotaPeakNonPagedPoolUsage;
+      SIZE_T QuotaNonPagedPoolUsage;
+      SIZE_T PagefileUsage;
+      SIZE_T PeakPagefileUsage;
+      SIZE_T PrivateUsage;
+      SIZE_T PrivateWorkingSetSize;
+      ULONG64 SharedCommitUsage;
+  } PROCESS_MEMORY_COUNTERS_EX2;
+  typedef PROCESS_MEMORY_COUNTERS_EX2 *PPROCESS_MEMORY_COUNTERS_EX2;
+
   extern "C"
   {
   __declspec(dllimport) BOOL __stdcall GetProcessMemoryInfo(HANDLE Process, PPROCESS_MEMORY_COUNTERS ppsmemCounters, DWORD cb);
@@ -625,12 +643,25 @@
       WORD wProcessorRevision;
   } SYSTEM_INFO, *LPSYSTEM_INFO;
 
+  typedef struct _MEMORYSTATUSEX {
+      DWORD dwLength;
+      DWORD dwMemoryLoad;
+      DWORDLONG ullTotalPhys;
+      DWORDLONG ullAvailPhys;
+      DWORDLONG ullTotalPageFile;
+      DWORDLONG ullAvailPageFile;
+      DWORDLONG ullTotalVirtual;
+      DWORDLONG ullAvailVirtual;
+      DWORDLONG ullAvailExtendedVirtual;
+  } MEMORYSTATUSEX, *LPMEMORYSTATUSEX;
+
   extern "C"
   {
-  __declspec(dllimport) VOID __stdcall GetSystemInfo(SYSTEM_INFO *lpSystemInfo);
-  __declspec(dllimport) VOID __stdcall GetSystemTime(SYSTEMTIME *lpSystemTime);
+  __declspec(dllimport) BOOL __stdcall GlobalMemoryStatusEx   (LPMEMORYSTATUSEX lpBuffer);
+  __declspec(dllimport) VOID __stdcall GetSystemInfo          (SYSTEM_INFO *lpSystemInfo);
+  __declspec(dllimport) VOID __stdcall GetSystemTime          (SYSTEMTIME *lpSystemTime);
   __declspec(dllimport) VOID __stdcall GetSystemTimeAsFileTime(FILETIME *lpSystemTimeAsFileTime);
-  __declspec(dllimport) VOID __stdcall GetLocalTime(SYSTEMTIME *lpSystemTime);
+  __declspec(dllimport) VOID __stdcall GetLocalTime           (SYSTEMTIME *lpSystemTime);
   }
 
   // NOTE: um/timezoneapi.h //////////////////////////////////////////////////////////////////////
