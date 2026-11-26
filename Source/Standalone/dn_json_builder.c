@@ -1,4 +1,5 @@
 #include "dn_json_builder.h"
+#include <inttypes.h>
 
 static void DN_JSB_Indent_(DN_JSBBuilder *builder, char *buf, size_t buf_size, size_t depth)
 {
@@ -218,6 +219,78 @@ DN_JSBResult DN_JSB_ValueNumber(DN_JSBBuilder *builder, char *buf, size_t buf_si
   }
   if (builder->error == DN_JSBResult_Success)
     builder->error = result;
+  return result;
+}
+
+static DN_JSBResult DN_JSB_ValueUnsigned_(DN_JSBBuilder *builder, char *buf, size_t buf_size, uint64_t value)
+{
+  DN_JSBResult result = DN_JSB_BeginWriteValue_(builder, buf, buf_size);
+  if (result == DN_JSBResult_Success) {
+    result = DN_JSB_AppendF_(builder, buf, buf_size, "%" PRIu64, value);
+    DN_JSB_FinishWriteValue_(builder, result);
+  }
+  if (builder->error == DN_JSBResult_Success)
+    builder->error = result;
+  return result;
+}
+
+static DN_JSBResult DN_JSB_ValueSigned_(DN_JSBBuilder *builder, char *buf, size_t buf_size, int64_t value)
+{
+  DN_JSBResult result = DN_JSB_BeginWriteValue_(builder, buf, buf_size);
+  if (result == DN_JSBResult_Success) {
+    result = DN_JSB_AppendF_(builder, buf, buf_size, "%" PRId64, value);
+    DN_JSB_FinishWriteValue_(builder, result);
+  }
+  if (builder->error == DN_JSBResult_Success)
+    builder->error = result;
+  return result;
+}
+
+DN_JSBResult DN_JSB_ValueU8(DN_JSBBuilder *builder, char *buf, size_t buf_size, uint8_t value)
+{
+  DN_JSBResult result = DN_JSB_ValueUnsigned_(builder, buf, buf_size, value);
+  return result;
+}
+
+DN_JSBResult DN_JSB_ValueU16(DN_JSBBuilder *builder, char *buf, size_t buf_size, uint16_t value)
+{
+  DN_JSBResult result = DN_JSB_ValueUnsigned_(builder, buf, buf_size, value);
+  return result;
+}
+
+DN_JSBResult DN_JSB_ValueU32(DN_JSBBuilder *builder, char *buf, size_t buf_size, uint32_t value)
+{
+  DN_JSBResult result = DN_JSB_ValueUnsigned_(builder, buf, buf_size, value);
+  return result;
+}
+
+DN_JSBResult DN_JSB_ValueU64(DN_JSBBuilder *builder, char *buf, size_t buf_size, uint64_t value)
+{
+  DN_JSBResult result = DN_JSB_ValueUnsigned_(builder, buf, buf_size, value);
+  return result;
+}
+
+DN_JSBResult DN_JSB_ValueI8(DN_JSBBuilder *builder, char *buf, size_t buf_size, int8_t value)
+{
+  DN_JSBResult result = DN_JSB_ValueSigned_(builder, buf, buf_size, value);
+  return result;
+}
+
+DN_JSBResult DN_JSB_ValueI16(DN_JSBBuilder *builder, char *buf, size_t buf_size, int16_t value)
+{
+  DN_JSBResult result = DN_JSB_ValueSigned_(builder, buf, buf_size, value);
+  return result;
+}
+
+DN_JSBResult DN_JSB_ValueI32(DN_JSBBuilder *builder, char *buf, size_t buf_size, int32_t value)
+{
+  DN_JSBResult result = DN_JSB_ValueSigned_(builder, buf, buf_size, value);
+  return result;
+}
+
+DN_JSBResult DN_JSB_ValueI64(DN_JSBBuilder *builder, char *buf, size_t buf_size, int64_t value)
+{
+  DN_JSBResult result = DN_JSB_ValueSigned_(builder, buf, buf_size, value);
   return result;
 }
 

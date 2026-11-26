@@ -19,8 +19,6 @@ struct DN_SHCLIEatArgResult
   bool         eaten;
   DN_Str8      error_msg; // Parsing error message. String is immutably stored in the data-segment w/ program lifetime.
   DN_Str8      error_arg; // Argument that caused the parsing error
-  char const **arg_ptr;   // Next argument pointer that that the caller should proceed from
-  DN_USize     arg_count; // Next argument count that that the caller should assume
 };
 
 struct DN_SHMsgSendData
@@ -32,7 +30,7 @@ struct DN_SHMsgSendData
 
 struct DN_SHMsgSendAsyncHandle
 {
-  DN_OSThread thread;
+  DN_OsThread thread;
 };
 
 enum DN_SHLogMode
@@ -70,7 +68,7 @@ enum DN_SHMsgSendAsyncStatus
 
 DN_SHCLIArgs            DN_SH_CLIArgsCopy             (DN_SHCLIArgs const *src, DN_Arena *arena);
 DN_Str8                 DN_SH_CLIOptionsStr8          ();
-DN_SHCLIEatArgResult    DN_SH_CLIEatArg               (DN_SHCLIArgs *args, char const **arg_ptr, int arg_count);
+DN_SHCLIEatArgResult    DN_SH_CLIEatArg               (DN_SHCLIArgs *args, DN_ArgvIterator *it);
 bool                    DN_SH_MsgSendBlockingFmt      (DN_SHMsgSendData send, DN_SHCLIArgs *cli_args, char const *fmt, ...);
 void                    DN_SH_MsgSendDetachedFmt      (DN_SHMsgSendData send, DN_SHCLIArgs *cli_args, char const *fmt, ...);
 DN_SHMsgSendAsyncHandle DN_SH_MsgSendAsyncFmt         (DN_SHMsgSendData send, DN_SHCLIArgs *cli_args, DN_Arena *arena, char const *fmt, ...);

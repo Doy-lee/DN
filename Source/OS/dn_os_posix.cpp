@@ -1,4 +1,4 @@
-#define DN_OS_POSIX_CPP
+#define DN_Os_POSIX_CPP
 
 #if defined(_CLANGD)
   #define DN_H_WITH_OS 1
@@ -12,8 +12,8 @@
 #include <stdlib.h> // realpath
 #include <unistd.h> // sysconf, readlink
 
-// NOTE: DN_OSMem
-static DN_U32 DN_OS_MemConvertPageToOSFlags_(DN_U32 protect)
+// NOTE: DN_OsMem
+static DN_U32 DN_Os_MemConvertPageToOSFlags_(DN_U32 protect)
 {
   DN_Assert((protect & ~DN_MemPage_All) == 0);
   DN_Assert(protect != 0);
@@ -30,26 +30,27 @@ static DN_U32 DN_OS_MemConvertPageToOSFlags_(DN_U32 protect)
   return result;
 }
 
-DN_API void *DN_OS_MemReserve(DN_USize size, DN_MemCommit commit, DN_U32 page_flags)
+DN_API void *DN_Os_MemReserve(DN_USize size, DN_MemCommit commit, DN_U32 page_flags)
 {
   #if defined(DN_PLATFORM_EMSCRIPTEN)
-  DN_AssertInvalidCodePathF("Emscripten does not support virtual memory, you should use DN_OS_MemAlloc");
+  DN_AssertInvalidCodePathF("Emscripten does not support virtual memory, you should use DN_Os_MemAlloc");
   #endif
 
-  unsigned long os_page_flags = DN_OS_MemConvertPageToOSFlags_(page_flags);
+  unsigned long os_page_flags = DN_Os_MemConvertPageToOSFlags_(page_flags);
 
   if (commit == DN_MemCommit_Yes)
     os_page_flags |= (PROT_READ | PROT_WRITE);
 
-  void *result = mmap(nullptr, size, os_page_flags, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-  DN_AtomicAddU64(&g_dn_->os.mem_allocs_total, 1);
-  DN_AtomicAddU64(&g_dn_->os.mem_allocs_frame, 1);
-  if (result == MAP_FAILED)
-    result = nullptr;
+  void *result = mmap(NULL, size, os_page_flags, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (result == MAP_FAILED) {
+    result = NULL;
+  } else {
+    DN_GlobalMemStatsReserve(size, commit == DN_MemCommit_Yes);
+  }
   return result;
 }
 
-DN_API bool DN_OS_MemCommit(void *ptr, DN_USize size, DN_U32 page_flags)
+DN_API bool DN_Os_MemCommit(void *ptr, DN_USize size, DN_U32 page_flags)
 {
   #if defined(DN_PLATFORM_EMSCRIPTEN)
   DN_AssertInvalidCodePathF("Emscripten does not support virtual memory");
@@ -58,31 +59,33 @@ DN_API bool DN_OS_MemCommit(void *ptr, DN_USize size, DN_U32 page_flags)
   if (!ptr || size == 0)
     return false;
 
-  unsigned long os_page_flags = DN_OS_MemConvertPageToOSFlags_(page_flags);
+  unsigned long os_page_flags = DN_Os_MemConvertPageToOSFlags_(page_flags);
   result                      = mprotect(ptr, size, os_page_flags) == 0;
-  DN_AtomicAddU64(&g_dn_->os.mem_allocs_total, 1);
-  DN_AtomicAddU64(&g_dn_->os.mem_allocs_frame, 1);
+  if (result)
+    DN_GlobalMemStatsCommit(size);
   return result;
 }
 
-DN_API void DN_OS_MemDecommit(void *ptr, DN_USize size)
+DN_API void DN_Os_MemDecommit(void *ptr, DN_USize size)
 {
   #if defined(DN_PLATFORM_EMSCRIPTEN)
   DN_AssertInvalidCodePathF("Emscripten does not support virtual memory");
   #endif
-  mprotect(ptr, size, PROT_NONE);
+  if (mprotect(ptr, size, PROT_NONE) == 0)
+    DN_GlobalMemStatsDecommit(size);
   madvise(ptr, size, MADV_FREE);
 }
 
-DN_API void DN_OS_MemRelease(void *ptr, DN_USize size)
+DN_API void DN_Os_MemRelease(void *ptr, DN_USize reserve, DN_USize commit)
 {
   #if defined(DN_PLATFORM_EMSCRIPTEN)
   DN_AssertInvalidCodePathF("Emscripten does not support virtual memory");
   #endif
-  munmap(ptr, size);
+  if (munmap(ptr, reserve) == 0)
+    DN_GlobalMemStatsRelease(reserve, commit);
 }
 
-DN_API int DN_OS_MemProtect(void *ptr, DN_USize size, DN_U32 page_flags)
+DN_API int DN_Os_MemProtect(void *ptr, DN_USize size, DN_U32 page_flags)
 {
   #if defined(DN_PLATFORM_EMSCRIPTEN)
   DN_AssertInvalidCodePathF("Emscripten does not support virtual memory");
@@ -90,36 +93,40 @@ DN_API int DN_OS_MemProtect(void *ptr, DN_USize size, DN_U32 page_flags)
   if (!ptr || size == 0)
     return 0;
 
-  static DN_Str8 const ALIGNMENT_ERROR_MSG = DN_Str8Lit(
+  DN_Str8 const ALIGNMENT_ERROR_MSG = DN_Str8Lit(
       "Page protection requires pointers to be page aligned because we "
       "can only guard memory at a multiple of the page boundary.");
-  DN_AssertF(DN_IsPowerOfTwoAligned(DN_Cast(uintptr_t) ptr, g_dn_->os.page_size),
+  DN_AssertF(DN_IsPowerOfTwoAligned(DN_Cast(uintptr_t) ptr, g_dn_globals.dn->os.page_size),
              "%s",
              ALIGNMENT_ERROR_MSG.data);
   DN_AssertF(
-      DN_IsPowerOfTwoAligned(size, g_dn_->os.page_size), "%s", ALIGNMENT_ERROR_MSG.data);
+      DN_IsPowerOfTwoAligned(size, g_dn_globals.dn->os.page_size), "%s", ALIGNMENT_ERROR_MSG.data);
 
-  unsigned long os_page_flags = DN_OS_MemConvertPageToOSFlags_(page_flags);
+  unsigned long os_page_flags = DN_Os_MemConvertPageToOSFlags_(page_flags);
   int           result        = mprotect(ptr, size, os_page_flags);
   DN_AssertF(result == 0, "mprotect failed (%d)", errno);
   return result;
 }
 
-DN_API void *DN_OS_MemAlloc(DN_USize size, DN_ZMem z_mem)
+DN_API void *DN_Os_MemAlloc(DN_USize size, DN_ZMem z_mem)
 {
   void *result = z_mem == DN_ZMem_Yes ? calloc(1, size) : malloc(size);
+  if (result)
+    DN_GlobalMemStatsAlloc(size);
   return result;
 }
 
-DN_API void DN_OS_MemDealloc(void *ptr)
+DN_API void DN_Os_MemDealloc(void *ptr, DN_USize size)
 {
+  if (ptr)
+    DN_GlobalMemStatsDealloc(size);
   free(ptr);
 }
 
 // NOTE: Date
-DN_API DN_Date DN_OS_DateLocalTimeNow()
+DN_API DN_Date DN_Os_DateLocalTimeNow()
 {
-  DN_Date         result = {};
+  DN_Date         result = DN_ZeroInit;
   struct timespec ts;
   clock_gettime(CLOCK_REALTIME, &ts);
 
@@ -131,7 +138,7 @@ DN_API DN_Date DN_OS_DateLocalTimeNow()
   for (static bool once = true; once; once = false)
     tzset();
 
-  struct tm time = {};
+  struct tm time = DN_ZeroInit;
   localtime_r(&ts.tv_sec, &time);
 
   result.hour         = time.tm_hour;
@@ -145,15 +152,15 @@ DN_API DN_Date DN_OS_DateLocalTimeNow()
   return result;
 }
 
-DN_API DN_U64 DN_OS_DateUnixTimeNs()
+DN_API DN_U64 DN_Os_DateUnixTimeNs()
 {
-  struct timespec ts = {};
+  struct timespec ts = DN_ZeroInit;
   clock_gettime(CLOCK_REALTIME, &ts);
   DN_U64 result = (ts.tv_sec * 1000 /*ms*/ * 1000 /*us*/ * 1000 /*ns*/) + ts.tv_nsec;
   return result;
 }
 
-DN_API DN_U64 DN_OS_DateUnixTimeSFromLocalDate(DN_Date date)
+DN_API DN_U64 DN_Os_DateUnixTimeSFromLocalDate(DN_Date date)
 {
   struct tm tm_time = {0};
   tm_time.tm_year   = (int)date.year - 1900;
@@ -168,7 +175,7 @@ DN_API DN_U64 DN_OS_DateUnixTimeSFromLocalDate(DN_Date date)
   return result;
 }
 
-DN_API DN_U64 DN_OS_DateLocalUnixTimeSFromUnixTimeS(DN_U64 unix_ts_s)
+DN_API DN_U64 DN_Os_DateLocalUnixTimeSFromUnixTimeS(DN_U64 unix_ts_s)
 {
   struct tm tm_local;
   time_t    unix_ts = unix_ts_s;
@@ -184,11 +191,11 @@ DN_API DN_U64 DN_OS_DateLocalUnixTimeSFromUnixTimeS(DN_U64 unix_ts_s)
   return result;
 }
 
-DN_API DN_Date DN_OS_DateUnixTimeSToDate(DN_U64 time)
+DN_API DN_Date DN_Os_DateUnixTimeSToDate(DN_U64 time)
 {
   time_t        posix_time = DN_Cast(time_t) time;
   struct tm     posix_date = *gmtime(&posix_time);
-  DN_Date       result     = {};
+  DN_Date       result     = DN_ZeroInit;
   result.year              = posix_date.tm_year + 1900;
   result.month             = posix_date.tm_mon + 1;
   result.day               = posix_date.tm_mday;
@@ -198,7 +205,7 @@ DN_API DN_Date DN_OS_DateUnixTimeSToDate(DN_U64 time)
   return result;
 }
 
-DN_API void DN_OS_GenBytesSecure(void *buffer, DN_U32 size)
+DN_API void DN_Os_GenBytesSecure(void *buffer, DN_U32 size)
 {
 #if defined(DN_PLATFORM_EMSCRIPTEN)
   DN_AssertInvalidCodePath;
@@ -219,7 +226,7 @@ DN_API void DN_OS_GenBytesSecure(void *buffer, DN_U32 size)
 #endif
 }
 
-DN_API bool DN_OS_SetEnvVar(DN_Str8 name, DN_Str8 value)
+DN_API bool DN_Os_SetEnvVar(DN_Str8 name, DN_Str8 value)
 {
   DN_VerifyWarningF(false, "Unimplemented function");
   (void)name;
@@ -228,12 +235,12 @@ DN_API bool DN_OS_SetEnvVar(DN_Str8 name, DN_Str8 value)
   return result;
 }
 
-DN_API DN_OSDiskSpace DN_OS_DiskSpace(DN_Str8 path)
+DN_API DN_OsDiskSpace DN_Os_DiskSpace(DN_Str8 path)
 {
-  DN_TcScratch   scratch           = DN_TcScratchBeginArena(nullptr, 0);
-  DN_OSDiskSpace result            = {};
+  DN_TcScratch   scratch           = DN_TcScratchBeginArena(NULL, 0);
+  DN_OsDiskSpace result            = DN_ZeroInit;
   DN_Str8        path_z_terminated = DN_Str8FromStr8Arena(path, &scratch.arena);
-  struct statvfs info              = {};
+  struct statvfs info              = DN_ZeroInit;
   if (statvfs(path_z_terminated.data, &info) == 0) {
     result.success = true;
     result.avail   = info.f_bavail * info.f_frsize;
@@ -243,9 +250,9 @@ DN_API DN_OSDiskSpace DN_OS_DiskSpace(DN_Str8 path)
   return result;
 }
 
-DN_API DN_OSMemoryInfo DN_OS_MemoryInfo()
+DN_API DN_OsMemoryInfo DN_Os_MemoryInfo()
 {
-  DN_OSMemoryInfo result = {};
+  DN_OsMemoryInfo result = DN_ZeroInit;
 #if defined(DN_PLATFORM_POSIX)
   long page_size   = sysconf(_SC_PAGESIZE);
   long pages       = sysconf(_SC_PHYS_PAGES);
@@ -260,9 +267,22 @@ DN_API DN_OSMemoryInfo DN_OS_MemoryInfo()
   return result;
 }
 
-DN_API DN_Str8 DN_OS_ExePath(DN_Arena *arena)
+DN_API DN_OsSysMonitor DN_Os_SysMonitor(DN_OsSysMonitorContext *context)
 {
-  DN_Str8 result = {};
+  (void)context;
+  DN_OsSysMonitor result = DN_ZeroInit;
+  return result;
+}
+
+DN_API void DN_Os_SysMonitorDeinit(DN_OsSysMonitorContext *context)
+{
+  if (context)
+    *context = DN_ZeroInit;
+}
+
+DN_API DN_Str8 DN_Os_ExePath(DN_Arena *arena)
+{
+  DN_Str8 result = DN_ZeroInit;
   if (!arena)
     return result;
 
@@ -315,42 +335,42 @@ DN_API DN_Str8 DN_OS_ExePath(DN_Arena *arena)
   return result;
 }
 
-DN_API void DN_OS_SleepMs(DN_UInt milliseconds)
+DN_API void DN_Os_SleepMs(DN_UInt milliseconds)
 {
   struct timespec ts;
   ts.tv_sec  = milliseconds / 1000;
-  ts.tv_nsec = (milliseconds % 1000) * 1'000'000; // Convert remaining milliseconds to nanoseconds
+  ts.tv_nsec = (milliseconds % 1000) * 1000000; // Convert remaining milliseconds to nanoseconds
   // nanosleep can fail if interrupted by a signal, so we loop until the full sleep time has passed
   while (nanosleep(&ts, &ts) == -1 && errno == EINTR)
     ;
 }
 
-DN_API DN_U64 DN_OS_PerfCounterFrequency()
+DN_API DN_U64 DN_Os_PerfCounterFrequency()
 {
   // NOTE: On Linux we use clock_gettime(CLOCK_MONOTONIC_RAW) (or CLOCK_MONOTONIC) which
   // increments at nanosecond granularity.
-  DN_U64 result = 1'000'000'000;
+  DN_U64 result = 1000000000;
   return result;
 }
 
-static DN_OSPosixCore *DN_OS_PosixGetCore()
+static DN_OsPosixCore *DN_Os_PosixGetCore()
 {
   DN_Core *dn = DN_Get();
   DN_Assert(dn && dn->os_init);
-  DN_OSPosixCore *result = DN_Cast(DN_OSPosixCore *)dn->os.platform_context;
+  DN_OsPosixCore *result = DN_Cast(DN_OsPosixCore *)dn->os.platform_context;
   return result;
 }
 
-DN_API DN_U64 DN_OS_PerfCounterNow()
+DN_API DN_U64 DN_Os_PerfCounterNow()
 {
-  DN_OSPosixCore *posix = DN_OS_PosixGetCore();
+  DN_OsPosixCore *posix = DN_Os_PosixGetCore();
   struct timespec ts;
   clock_gettime(posix->clock_monotonic_raw ? CLOCK_MONOTONIC_RAW : CLOCK_MONOTONIC, &ts);
-  DN_U64 result = DN_Cast(DN_U64) ts.tv_sec * 1'000'000'000 + DN_Cast(DN_U64) ts.tv_nsec;
+  DN_U64 result = DN_Cast(DN_U64) ts.tv_sec * 1000000000 + DN_Cast(DN_U64) ts.tv_nsec;
   return result;
 }
 
-DN_API bool DN_OS_FileCopy(DN_Str8 src, DN_Str8 dest, bool overwrite, DN_ErrSink *error)
+DN_API bool DN_Os_FileCopy(DN_Str8 src, DN_Str8 dest, bool overwrite, DN_ErrSink *error)
 {
   bool result = false;
   #if defined(DN_PLATFORM_EMSCRIPTEN)
@@ -367,10 +387,6 @@ DN_API bool DN_OS_FileCopy(DN_Str8 src, DN_Str8 dest, bool overwrite, DN_ErrSink
                       strerror(error_code));
     return result;
   }
-  DN_DEFER
-  {
-    close(src_fd);
-  };
 
   // NOTE: File permission is set to read/write by owner, read by others
   int dest_fd = open(dest.data, O_WRONLY | O_CREAT | (overwrite ? O_TRUNC : 0), 0644);
@@ -379,15 +395,12 @@ DN_API bool DN_OS_FileCopy(DN_Str8 src, DN_Str8 dest, bool overwrite, DN_ErrSink
     DN_ErrSinkAppendF(error,
                       error_code,
                       "Failed to open file destination '%.*s' for copying to: (%d) %s",
-                      DN_Str8PrintFmt(src),
+                      DN_Str8PrintFmt(dest),
                       error_code,
                       strerror(error_code));
+    close(src_fd);
     return result;
   }
-  DN_DEFER
-  {
-    close(dest_fd);
-  };
 
   struct stat stat_existing;
   int         fstat_result = fstat(src_fd, &stat_existing);
@@ -399,6 +412,8 @@ DN_API bool DN_OS_FileCopy(DN_Str8 src, DN_Str8 dest, bool overwrite, DN_ErrSink
                       DN_Str8PrintFmt(src),
                       error_code,
                       strerror(error_code));
+    close(dest_fd);
+    close(src_fd);
     return result;
   }
 
@@ -406,27 +421,29 @@ DN_API bool DN_OS_FileCopy(DN_Str8 src, DN_Str8 dest, bool overwrite, DN_ErrSink
   result                = (bytes_written == stat_existing.st_size);
   if (!result) {
     int        error_code = errno;
-    DN_TcScratch scratch               = DN_TcScratchBeginArena(nullptr, 0);
+    DN_TcScratch scratch               = DN_TcScratchBeginArena(NULL, 0);
     DN_Str8      file_size_str8     = DN_Str8FromByteCount(scratch.arena, stat_existing.st_size, DN_ByteCountType_Auto);
     DN_Str8      bytes_written_str8 = DN_Str8FromByteCount(scratch.arena, bytes_written, DN_ByteCountType_Auto);
-    DN_rrSinkAppendF(error,
-                     error_code,
-                     "Failed to copy file '%.*s' to '%.*s', we copied %.*s but the file "
-                     "size is %.*s: (%d) %s",
-                     DN_Str8PrintFmt(src),
-                     DN_Str8PrintFmt(dest),
-                     DN_Str8PrintFmt(bytes_written_str8),
-                     DN_Str8PrintFmt(file_size_str8),
-                     error_code,
-                     strerror(error_code));
+    DN_ErrSinkAppendF(error,
+                      error_code,
+                      "Failed to copy file '%.*s' to '%.*s', we copied %.*s but the file "
+                      "size is %.*s: (%d) %s",
+                      DN_Str8PrintFmt(src),
+                      DN_Str8PrintFmt(dest),
+                      DN_Str8PrintFmt(bytes_written_str8),
+                      DN_Str8PrintFmt(file_size_str8),
+                      error_code,
+                      strerror(error_code));
     DN_TcScratchEnd(&scratch);
   }
 
+  close(dest_fd);
+  close(src_fd);
   #endif
   return result;
 }
 
-DN_API bool DN_OS_FileMove(DN_Str8 src, DN_Str8 dest, bool overwrite, DN_ErrSink *error)
+DN_API bool DN_Os_FileMove(DN_Str8 src, DN_Str8 dest, bool overwrite, DN_ErrSink *error)
 {
   // See: https://github.com/gingerBill/gb/blob/master/gb.h
   bool result     = false;
@@ -434,7 +451,7 @@ DN_API bool DN_OS_FileMove(DN_Str8 src, DN_Str8 dest, bool overwrite, DN_ErrSink
   if (link(src.data, dest.data) == -1) {
     // NOTE: Link can fail if we're trying to link across different volumes
     // so we fall back to a binary directory.
-    file_moved |= DN_OS_FileCopy(src, dest, overwrite, error);
+    file_moved |= DN_Os_FileCopy(src, dest, overwrite, error);
   }
 
   if (file_moved) {
@@ -454,21 +471,21 @@ DN_API bool DN_OS_FileMove(DN_Str8 src, DN_Str8 dest, bool overwrite, DN_ErrSink
   return result;
 }
 
-DN_API DN_OSFile DN_OS_FileOpen(DN_Str8         path,
-                                DN_OSFileOpen   open_mode,
-                                DN_OSFileAccess access,
+DN_API DN_OsFile DN_Os_FileOpen(DN_Str8         path,
+                                DN_OsFileOpen   open_mode,
+                                DN_OsFileAccess access,
                                 DN_ErrSink     *error)
 {
-  DN_OSFile result = {};
+  DN_OsFile result = DN_ZeroInit;
   if (path.count == 0 || path.count <= 0)
     return result;
 
-  if ((access & ~(DN_OSFileAccess_All) || ((access & DN_OSFileAccess_All) == 0))) {
+  if ((access & ~(DN_OsFileAccess_All) || ((access & DN_OsFileAccess_All) == 0))) {
     DN_AssertInvalidCodePath;
     return result;
   }
 
-  if (access & DN_OSFileAccess_Execute) {
+  if (access & DN_OsFileAccess_Execute) {
     result.error = true;
     DN_ErrSinkAppendF(error, 1, "Failed to open file '%.*s': File access flag 'execute' is not supported", DN_Str8PrintFmt(path));
     DN_AssertInvalidCodePath; // TODO: Not supported via fopen
@@ -480,11 +497,11 @@ DN_API DN_OSFile DN_OS_FileOpen(DN_Str8         path,
   // before closing and reopening it with the correct request access
   // permissions.
   {
-    FILE *handle = nullptr;
+    FILE *handle = NULL;
     switch (open_mode) {
-      case     DN_OSFileOpen_CreateAlways: handle = fopen(path.data, "w"); break;
-      case     DN_OSFileOpen_OpenIfExist:  handle = fopen(path.data, "r"); break;
-      case     DN_OSFileOpen_OpenAlways:   handle = fopen(path.data, "a"); break;
+      case     DN_OsFileOpen_CreateAlways: handle = fopen(path.data, "w"); break;
+      case     DN_OsFileOpen_OpenIfExist:  handle = fopen(path.data, "r"); break;
+      case     DN_OsFileOpen_OpenAlways:   handle = fopen(path.data, "a"); break;
       default: DN_AssertInvalidCodePath;         break;
     }
 
@@ -493,7 +510,7 @@ DN_API DN_OSFile DN_OS_FileOpen(DN_Str8         path,
       DN_ErrSinkAppendF(error,
                         1,
                         "Failed to open file '%.*s': File could not be opened in requested "
-                        "mode 'DN_OSFileOpen' flag %d",
+                        "mode 'DN_OsFileOpen' flag %d",
                         DN_Str8PrintFmt(path),
                         open_mode);
       return result;
@@ -501,12 +518,12 @@ DN_API DN_OSFile DN_OS_FileOpen(DN_Str8         path,
     fclose(handle);
   }
 
-  char const *fopen_mode = nullptr;
-  if (access & DN_OSFileAccess_AppendOnly)
+  char const *fopen_mode = NULL;
+  if (access & DN_OsFileAccess_AppendOnly)
     fopen_mode = "a+";
-  else if (access & DN_OSFileAccess_Write)
+  else if (access & DN_OsFileAccess_Write)
     fopen_mode = "w+";
-  else if (access & DN_OSFileAccess_Read)
+  else if (access & DN_OsFileAccess_Read)
     fopen_mode = "r";
 
   FILE *handle = fopen(path.data, fopen_mode);
@@ -515,7 +532,7 @@ DN_API DN_OSFile DN_OS_FileOpen(DN_Str8         path,
     DN_ErrSinkAppendF(error,
                       1,
                       "Failed to open file '%S': File could not be opened with requested "
-                      "access mode 'DN_OSFileAccess' %d",
+                      "access mode 'DN_OsFileAccess' %d",
                       path,
                       fopen_mode);
     return result;
@@ -524,17 +541,24 @@ DN_API DN_OSFile DN_OS_FileOpen(DN_Str8         path,
   return result;
 }
 
-DN_API DN_OSFileRead DN_OS_FileRead(DN_OSFile *file, void *buffer, DN_USize size, DN_ErrSink *err)
+DN_API DN_OsFileRead DN_Os_FileRead(DN_OsFile *file, void *buffer, DN_USize size, DN_ErrSink *err)
 {
-  DN_OSFileRead result = {};
-  if (!file || !file->handle || file->error || !buffer || size <= 0)
+  DN_OsFileRead result = DN_ZeroInit;
+  if (!file || !file->handle || file->error || !buffer)
     return result;
 
+  if (size == 0) {
+    result.success = true;
+    return result;
+  }
+
   result.bytes_read = fread(buffer, 1, size, DN_Cast(FILE *) file->handle);
-  if (feof(DN_Cast(FILE*)file->handle)) {
-    DN_TcScratch scratch          = DN_TcScratchBeginArena(nullptr, 0);
+  if (result.bytes_read != size) {
+    int          error_code       = ferror(DN_Cast(FILE *) file->handle) ? errno : 1;
+    DN_TcScratch scratch          = DN_TcScratchBeginArena(NULL, 0);
     DN_Str8x32   buffer_size_str8 = DN_Str8x32FromByteCountU64Auto(size);
-    DN_ErrSinkAppendF(err, 1, "Failed to read %S from file", buffer_size_str8);
+    DN_Str8x32   read_size_str8   = DN_Str8x32FromByteCountU64Auto(result.bytes_read);
+    DN_ErrSinkAppendF(err, error_code, "Failed to read %.*s from file, read %.*s", DN_Str8PrintFmt(buffer_size_str8), DN_Str8PrintFmt(read_size_str8));
     DN_TcScratchEnd(&scratch);
     return result;
   }
@@ -543,7 +567,7 @@ DN_API DN_OSFileRead DN_OS_FileRead(DN_OSFile *file, void *buffer, DN_USize size
   return result;
 }
 
-DN_API bool DN_OS_FileWritePtr(DN_OSFile *file, void const *buffer, DN_USize size, DN_ErrSink *err)
+DN_API bool DN_Os_FileWritePtr(DN_OsFile *file, void const *buffer, DN_USize size, DN_ErrSink *err)
 {
   if (!file || !file->handle || file->error || !buffer || size <= 0)
     return false;
@@ -551,7 +575,7 @@ DN_API bool DN_OS_FileWritePtr(DN_OSFile *file, void const *buffer, DN_USize siz
       fwrite(buffer, DN_Cast(DN_USize) size, 1 /*count*/, DN_Cast(FILE *) file->handle) ==
       1 /*count*/;
   if (!result) {
-    DN_TcScratch scratch          = DN_TcScratchBeginArena(nullptr, 0);
+    DN_TcScratch scratch          = DN_TcScratchBeginArena(NULL, 0);
     DN_Str8x32   buffer_size_str8 = DN_Str8x32FromByteCountU64Auto(size);
     DN_ErrSinkAppendF(err, 1, "Failed to write buffer (%s) to file handle", DN_Str8PrintFmt(buffer_size_str8));
     DN_TcScratchEnd(&scratch);
@@ -559,7 +583,7 @@ DN_API bool DN_OS_FileWritePtr(DN_OSFile *file, void const *buffer, DN_USize siz
   return result;
 }
 
-DN_API bool DN_OS_FileFlush(DN_OSFile *file, DN_ErrSink *err)
+DN_API bool DN_Os_FileFlush(DN_OsFile *file, DN_ErrSink *err)
 {
   // TODO: errno is not thread safe
   int fd = fileno(DN_Cast(FILE *) file->handle);
@@ -576,17 +600,17 @@ DN_API bool DN_OS_FileFlush(DN_OSFile *file, DN_ErrSink *err)
   return true;
 }
 
-DN_API void DN_OS_FileClose(DN_OSFile *file)
+DN_API void DN_Os_FileClose(DN_OsFile *file)
 {
   if (!file || !file->handle || file->error)
     return;
   fclose(DN_Cast(FILE *) file->handle);
-  *file = {};
+  *file = DN_Literal(DN_OsFile)DN_ZeroInit;
 }
 
-DN_API DN_OSPathInfo DN_OS_PathInfo(DN_Str8 path)
+DN_API DN_OsPathInfo DN_Os_PathInfo(DN_Str8 path)
 {
-  DN_OSPathInfo result = {};
+  DN_OsPathInfo result = DN_ZeroInit;
   if (path.count == 0)
     return result;
 
@@ -601,14 +625,14 @@ DN_API DN_OSPathInfo DN_OS_PathInfo(DN_Str8 path)
     result.create_time_in_s = DN_Min(result.last_access_time_in_s, result.last_write_time_in_s);
 
     if (S_ISDIR(file_stat.st_mode))
-      result.type = DN_OSPathInfoType_Directory;
+      result.type = DN_OsPathInfoType_Directory;
     else if (S_ISREG(file_stat.st_mode))
-      result.type = DN_OSPathInfoType_File;
+      result.type = DN_OsPathInfoType_File;
   }
   return result;
 }
 
-DN_API bool DN_OS_PathDelete(DN_Str8 path)
+DN_API bool DN_Os_PathDelete(DN_Str8 path)
 {
   bool result = false;
   if (path.count)
@@ -616,9 +640,9 @@ DN_API bool DN_OS_PathDelete(DN_Str8 path)
   return result;
 }
 
-DN_API DN_OSPathResult DN_OS_PathCanonicalise(DN_Arena *arena, DN_Str8 path, DN_ErrSink *error)
+DN_API DN_OsPathResult DN_Os_PathCanonicalise(DN_Arena *arena, DN_Str8 path, DN_ErrSink *error)
 {
-  DN_OSPathResult result = {};
+  DN_OsPathResult result = DN_ZeroInit;
   DN_TcScratch scratch   = DN_TcScratchBeginArena(&arena, 1);
   DN_Str8 path_cstr      = DN_Str8FromStr8Arena(path, &scratch.arena); // Ensure null-terminated
   char *resolved         = realpath(path_cstr.data, NULL);
@@ -633,7 +657,7 @@ DN_API DN_OSPathResult DN_OS_PathCanonicalise(DN_Arena *arena, DN_Str8 path, DN_
   return result;
 }
 
-DN_API bool DN_OS_PathIsFile(DN_Str8 path)
+DN_API bool DN_Os_PathIsFile(DN_Str8 path)
 {
   bool result = false;
   if (path.count == 0)
@@ -645,7 +669,7 @@ DN_API bool DN_OS_PathIsFile(DN_Str8 path)
   return result;
 }
 
-DN_API bool DN_OS_PathIsDir(DN_Str8 path)
+DN_API bool DN_Os_PathIsDir(DN_Str8 path)
 {
   bool result = false;
   if (path.count == 0)
@@ -657,15 +681,15 @@ DN_API bool DN_OS_PathIsDir(DN_Str8 path)
   return result;
 }
 
-DN_API bool DN_OS_PathMakeDir(DN_Str8 path)
+DN_API bool DN_Os_PathMakeDir(DN_Str8 path)
 {
-  DN_TcScratch scratch = DN_TcScratchBeginArena(nullptr, 0);
+  DN_TcScratch scratch = DN_TcScratchBeginArena(NULL, 0);
   bool         result  = true;
 
   // TODO(doyle): Implement this without using the path indexes, it's not
   // necessary. See Windows implementation.
   DN_USize path_indexes_size = 0;
-  uint16_t path_indexes[64]  = {};
+  uint16_t path_indexes[64]  = DN_ZeroInit;
 
   DN_Str8 copy = DN_Str8FromStr8Arena(path, &scratch.arena);
   for (DN_USize index = copy.count - 1; index < copy.count; index--) {
@@ -677,7 +701,7 @@ DN_API bool DN_OS_PathMakeDir(DN_Str8 path)
       if (!first_char)
         copy.data[index] = 0; // Temporarily null terminate it
 
-      bool is_file = DN_OS_PathIsFile(copy);
+      bool is_file = DN_Os_PathIsFile(copy);
 
       if (!first_char)
         copy.data[index] = temp; // Undo null termination
@@ -688,7 +712,7 @@ DN_API bool DN_OS_PathMakeDir(DN_Str8 path)
         // invalid.
         DN_TcScratchEnd(&scratch);
         return false;
-      } else if (DN_OS_PathIsDir(copy)) {
+      } else if (DN_Os_PathIsDir(copy)) {
         // NOTE: We found a directory, we can stop here and start
         // building up all the directories that didn't exist up to
         // this point.
@@ -715,7 +739,7 @@ DN_API bool DN_OS_PathMakeDir(DN_Str8 path)
   return result;
 }
 
-DN_API bool DN_OS_PathIterateDir(DN_Str8 path, DN_OSDirIterator *it)
+DN_API bool DN_Os_PathIterateDir(DN_Str8 path, DN_OsDirIterator *it)
 {
   if (!it->handle) {
     it->handle = opendir(path.data);
@@ -743,28 +767,28 @@ DN_API bool DN_OS_PathIterateDir(DN_Str8 path, DN_OSDirIterator *it)
 
   closedir(DN_Cast(DIR *) it->handle);
   it->handle    = NULL;
-  it->file_name = {};
+  it->file_name = DN_Literal(DN_Str8)DN_ZeroInit;
   it->buffer[0] = 0;
   return false;
 }
 
-DN_API void DN_OS_Exit(int32_t exit_code)
+DN_API void DN_Os_Exit(int32_t exit_code)
 {
   exit(DN_Cast(int) exit_code);
 }
 
-enum DN_OSPipeType_
+enum DN_OsPipeType_
 {
-  DN_OSPipeType__Read,
-  DN_OSPipeType__Write,
-  DN_OSPipeType__Count,
+  DN_OsPipeType__Read,
+  DN_OsPipeType__Write,
+  DN_OsPipeType__Count,
 };
 
-DN_API DN_OSExecResult DN_OS_ExecWait(DN_OSExecAsyncHandle handle,
+DN_API DN_OsExecResult DN_Os_ExecWait(DN_OsExecAsyncHandle handle,
                                       DN_Arena            *arena,
                                       DN_ErrSink          *error)
 {
-  DN_OSExecResult result = {};
+  DN_OsExecResult result = DN_ZeroInit;
   if (!handle.process || handle.os_error_code || handle.exit_code) {
     if (handle.os_error_code)
       result.os_error_code = handle.os_error_code;
@@ -782,9 +806,8 @@ DN_API DN_OSExecResult DN_OS_ExecWait(DN_OSExecAsyncHandle handle,
   DN_AssertInvalidCodePathF("Unsupported operation");
 #endif
 
-  static_assert(sizeof(pid_t) <= sizeof(handle.process),
-                "We store the PID opaquely in a register sized pointer");
-  pid_t process = {};
+  DN_StaticAssert(sizeof(pid_t) <= sizeof(handle.process)); // We store the PID opaquely in a register sized pointer
+  pid_t process = DN_ZeroInit;
   DN_Memcpy(&process, &handle.process, sizeof(process));
   for (;;) {
     int status = 0;
@@ -804,24 +827,24 @@ DN_API DN_OSExecResult DN_OS_ExecWait(DN_OSExecAsyncHandle handle,
     }
   }
 
-  int stdout_pipe[DN_OSPipeType__Count] = {};
-  int stderr_pipe[DN_OSPipeType__Count] = {};
-  DN_Memcpy(&stdout_pipe[DN_OSPipeType__Read],
+  int stdout_pipe[DN_OsPipeType__Count] = DN_ZeroInit;
+  int stderr_pipe[DN_OsPipeType__Count] = DN_ZeroInit;
+  DN_Memcpy(&stdout_pipe[DN_OsPipeType__Read],
             &handle.stdout_read,
-            sizeof(stdout_pipe[DN_OSPipeType__Read]));
-  DN_Memcpy(&stdout_pipe[DN_OSPipeType__Write],
+            sizeof(stdout_pipe[DN_OsPipeType__Read]));
+  DN_Memcpy(&stdout_pipe[DN_OsPipeType__Write],
             &handle.stdout_write,
-            sizeof(stdout_pipe[DN_OSPipeType__Write]));
-  DN_Memcpy(&stderr_pipe[DN_OSPipeType__Read],
+            sizeof(stdout_pipe[DN_OsPipeType__Write]));
+  DN_Memcpy(&stderr_pipe[DN_OsPipeType__Read],
             &handle.stderr_read,
-            sizeof(stderr_pipe[DN_OSPipeType__Read]));
-  DN_Memcpy(&stderr_pipe[DN_OSPipeType__Write],
+            sizeof(stderr_pipe[DN_OsPipeType__Read]));
+  DN_Memcpy(&stderr_pipe[DN_OsPipeType__Write],
             &handle.stderr_write,
-            sizeof(stderr_pipe[DN_OSPipeType__Write]));
+            sizeof(stderr_pipe[DN_OsPipeType__Write]));
 
   // NOTE: Process has finished, stop the write end of the pipe
-  close(stdout_pipe[DN_OSPipeType__Write]);
-  close(stderr_pipe[DN_OSPipeType__Write]);
+  close(stdout_pipe[DN_OsPipeType__Write]);
+  close(stderr_pipe[DN_OsPipeType__Write]);
 
   // NOTE: Read the data from the read end of the pipe
   if (result.os_error_code == 0) {
@@ -831,7 +854,7 @@ DN_API DN_OSExecResult DN_OS_ExecWait(DN_OSExecAsyncHandle handle,
       DN_Str8Builder builder = DN_Str8BuilderFromArena(&scratch.arena);
       for (;;) {
         ssize_t bytes_read =
-            read(stdout_pipe[DN_OSPipeType__Read], buffer, sizeof(buffer));
+            read(stdout_pipe[DN_OsPipeType__Read], buffer, sizeof(buffer));
         if (bytes_read <= 0)
           break;
         DN_Str8BuilderAppendF(&builder, "%.*s", bytes_read, buffer);
@@ -845,7 +868,7 @@ DN_API DN_OSExecResult DN_OS_ExecWait(DN_OSExecAsyncHandle handle,
       DN_Str8Builder builder = DN_Str8BuilderFromArena(&scratch.arena);
       for (;;) {
         ssize_t bytes_read =
-            read(stderr_pipe[DN_OSPipeType__Read], buffer, sizeof(buffer));
+            read(stderr_pipe[DN_OsPipeType__Read], buffer, sizeof(buffer));
         if (bytes_read <= 0)
           break;
         DN_Str8BuilderAppendF(&builder, "%.*s", bytes_read, buffer);
@@ -856,31 +879,33 @@ DN_API DN_OSExecResult DN_OS_ExecWait(DN_OSExecAsyncHandle handle,
     DN_TcScratchEnd(&scratch);
   }
 
-  close(stdout_pipe[DN_OSPipeType__Read]);
-  close(stderr_pipe[DN_OSPipeType__Read]);
+  close(stdout_pipe[DN_OsPipeType__Read]);
+  close(stderr_pipe[DN_OsPipeType__Read]);
   return result;
 }
 
-DN_API DN_OSExecAsyncHandle DN_OS_ExecAsync(DN_Str8Slice   cmd_line,
-                                            DN_OSExecArgs  args,
+DN_API DN_OsExecAsyncHandle DN_Os_ExecAsync(DN_Str8Slice   cmd_line,
+                                            DN_OsExecArgs  args,
                                             DN_ErrSink    *error)
 {
 #if defined(DN_PLATFORM_EMSCRIPTEN)
   DN_AssertInvalidCodePathF("Unsupported operation");
 #endif
   DN_VerifyWarningF(args.environment.count == 0, "Environment variables are unimplemented in POSIX");
-  DN_OSExecAsyncHandle result = {};
+  DN_OsExecAsyncHandle result = DN_ZeroInit;
   if (cmd_line.count == 0)
     return result;
 
-  DN_TcScratch scratch = DN_TcScratchBeginArena(nullptr, 0);
-  DN_DEFER { DN_TcScratchEnd(&scratch); };
-  DN_Str8    cmd_rendered                      = DN_Str8SliceRender(cmd_line, DN_Str8Lit(" "), &scratch.arena);
-  int        stdout_pipe[DN_OSPipeType__Count] = {};
-  int        stderr_pipe[DN_OSPipeType__Count] = {};
+  DN_TcScratch scratch                           = DN_TcScratchBeginArena(NULL, 0);
+  DN_Str8      cmd_rendered                      = DN_Str8SliceRender(cmd_line, DN_Str8Lit(" "), &scratch.arena);
+  int          stdout_pipe[DN_OsPipeType__Count] = DN_ZeroInit;
+  int          stderr_pipe[DN_OsPipeType__Count] = DN_ZeroInit;
+  bool         stdout_pipe_created               = false;
+  bool         stderr_pipe_created               = false;
+  pid_t        child_pid                         = 0;
 
   // NOTE: Open stdout pipe
-  if (DN_BitIsSet(args.flags, DN_OSExecFlags_SaveStdout)) {
+  if (DN_BitIsSet(args.flags, DN_OsExecFlags_SaveStdout)) {
     if (pipe(stdout_pipe) == -1) {
       result.os_error_code = errno;
       DN_ErrSinkAppendF(
@@ -889,95 +914,62 @@ DN_API DN_OSExecAsyncHandle DN_OS_ExecAsync(DN_Str8Slice   cmd_line,
           "Failed to create stdout pipe to redirect the output of the command '%.*s': %s",
           DN_Str8PrintFmt(cmd_rendered),
           strerror(result.os_error_code));
-      return result;
+      goto cleanup;
     }
-    DN_Assert(stdout_pipe[DN_OSPipeType__Read] != 0);
-    DN_Assert(stdout_pipe[DN_OSPipeType__Write] != 0);
+    DN_Assert(stdout_pipe[DN_OsPipeType__Read] >= 0);
+    DN_Assert(stdout_pipe[DN_OsPipeType__Write] >= 0);
+    stdout_pipe_created = true;
   }
 
-  DN_DEFER
-  {
-    if (result.os_error_code == 0 && result.exit_code == 0)
-      return;
-    close(stdout_pipe[DN_OSPipeType__Read]);
-    close(stdout_pipe[DN_OSPipeType__Write]);
-  };
-
-  // NOTE: Open stderr pipe //////////////////////////////////////////////////////////////////////
-  if (DN_BitIsSet(args.flags, DN_OSExecFlags_SaveStderr)) {
-    if (DN_BitIsSet(args.flags, DN_OSExecFlags_MergeStderrToStdout)) {
-      stderr_pipe[DN_OSPipeType__Read]  = stdout_pipe[DN_OSPipeType__Read];
-      stderr_pipe[DN_OSPipeType__Write] = stdout_pipe[DN_OSPipeType__Write];
+  // NOTE: Open stderr pipe. Merging into stdout is only meaningful when stdout is captured;
+  // otherwise fall back to a separate stderr pipe.
+  bool merge_stderr = DN_BitIsSet(args.flags, DN_OsExecFlags_SaveStderr) &&
+                      DN_BitIsSet(args.flags, DN_OsExecFlags_MergeStderrToStdout) &&
+                      DN_BitIsSet(args.flags, DN_OsExecFlags_SaveStdout);
+  if (DN_BitIsSet(args.flags, DN_OsExecFlags_SaveStderr)) {
+    if (merge_stderr) {
+      stderr_pipe[DN_OsPipeType__Read]  = stdout_pipe[DN_OsPipeType__Read];
+      stderr_pipe[DN_OsPipeType__Write] = stdout_pipe[DN_OsPipeType__Write];
     } else if (pipe(stderr_pipe) == -1) {
       result.os_error_code = errno;
-      DN_ErrSinkAppendF(
-          error,
-          result.os_error_code,
-          "Failed to create stderr pipe to redirect the output of the command '%.*s': %s",
-          DN_Str8PrintFmt(cmd_rendered),
-          strerror(result.os_error_code));
-      return result;
+      DN_ErrSinkAppendF( error, result.os_error_code, "Failed to create stderr pipe to redirect the output of the command '%.*s': %s", DN_Str8PrintFmt(cmd_rendered), strerror(result.os_error_code));
+      goto cleanup;
     }
-    DN_Assert(stderr_pipe[DN_OSPipeType__Read] != 0);
-    DN_Assert(stderr_pipe[DN_OSPipeType__Write] != 0);
+    DN_Assert(stderr_pipe[DN_OsPipeType__Read] >= 0);
+    DN_Assert(stderr_pipe[DN_OsPipeType__Write] >= 0);
+    stderr_pipe_created = !merge_stderr;
   }
 
-  DN_DEFER
-  {
-    if (result.os_error_code == 0 && result.exit_code == 0)
-      return;
-    close(stderr_pipe[DN_OSPipeType__Read]);
-    close(stderr_pipe[DN_OSPipeType__Write]);
-  };
-
-  pid_t child_pid = fork();
+  child_pid = fork();
   if (child_pid < 0) {
     result.os_error_code = errno;
-    DN_ErrSinkAppendF(
-        error,
-        result.os_error_code,
-        "Failed to fork process to execute the command '%.*s': %s",
-        DN_Str8PrintFmt(cmd_rendered),
-        strerror(result.os_error_code));
-    return result;
+    DN_ErrSinkAppendF( error, result.os_error_code, "Failed to fork process to execute the command '%.*s': %s", DN_Str8PrintFmt(cmd_rendered), strerror(result.os_error_code));
+    goto cleanup;
   }
 
   if (child_pid == 0) { // Child process
-    if (DN_BitIsSet(args.flags, DN_OSExecFlags_SaveStdout) &&
-        (dup2(stdout_pipe[DN_OSPipeType__Write], STDOUT_FILENO) == -1)) {
-      result.os_error_code = errno;
-      DN_ErrSinkAppendF(
-          error,
-          result.os_error_code,
-          "Failed to redirect stdout 'write' pipe for output of command '%.*s': %s",
-          DN_Str8PrintFmt(cmd_rendered),
-          strerror(result.os_error_code));
-      return result;
+    if (DN_BitIsSet(args.flags, DN_OsExecFlags_SaveStdout)) {
+      if (dup2(stdout_pipe[DN_OsPipeType__Write], STDOUT_FILENO) == -1) {
+        result.os_error_code = errno;
+        DN_ErrSinkAppendF(error, result.os_error_code, "Failed to redirect stdout 'write' pipe for output of command '%.*s': %s", DN_Str8PrintFmt(cmd_rendered), strerror(result.os_error_code));
+        goto cleanup;
+      }
     }
 
-    if (DN_BitIsSet(args.flags, DN_OSExecFlags_SaveStderr) &&
-        (dup2(stderr_pipe[DN_OSPipeType__Write], STDERR_FILENO) == -1)) {
-      result.os_error_code = errno;
-      DN_ErrSinkAppendF(
-          error,
-          result.os_error_code,
-          "Failed to redirect stderr 'read' pipe for output of command '%.*s': %s",
-          DN_Str8PrintFmt(cmd_rendered),
-          strerror(result.os_error_code));
-      return result;
+    if (DN_BitIsSet(args.flags, DN_OsExecFlags_SaveStderr)) {
+      if (dup2(stderr_pipe[DN_OsPipeType__Write], STDERR_FILENO) == -1) {
+       result.os_error_code = errno;
+       DN_ErrSinkAppendF(error, result.os_error_code, "Failed to redirect stderr 'read' pipe for output of command '%.*s': %s", DN_Str8PrintFmt(cmd_rendered), strerror(result.os_error_code));
+       goto cleanup;
+      }
     }
 
     // NOTE: Convert the command into something suitable for execvp
-    char **argv =
-        DN_ArenaNewArray(&scratch.arena, char *, cmd_line.count + 1 /*null*/, DN_ZMem_Yes);
+    char **argv = DN_ArenaNewArray(&scratch.arena, char *, cmd_line.count + 1 /*null*/, DN_ZMem_Yes);
     if (!argv) {
       result.exit_code = -1;
-      DN_ErrSinkAppendF(
-          error,
-          result.os_error_code,
-          "Failed to create argument values from command line '%.*s': Out of memory",
-          DN_Str8PrintFmt(cmd_rendered));
-      return result;
+      DN_ErrSinkAppendF( error, result.os_error_code, "Failed to create argument values from command line '%.*s': Out of memory", DN_Str8PrintFmt(cmd_rendered));
+      goto cleanup;
     }
 
     for (DN_ForIndexU(arg_index, cmd_line.count)) {
@@ -986,30 +978,20 @@ DN_API DN_OSExecAsyncHandle DN_OS_ExecAsync(DN_Str8Slice   cmd_line,
     }
 
     // NOTE: Change the working directory if there is one
-    char *prev_working_dir = nullptr;
-    DN_DEFER
-    {
-      if (!prev_working_dir)
-        return;
-      if (result.os_error_code == 0) {
-        int chdir_result = chdir(prev_working_dir);
-        (void)chdir_result;
-      }
-      free(prev_working_dir);
-    };
+    char *prev_working_dir = NULL;
 
     if (args.working_dir.count) {
       prev_working_dir    = get_current_dir_name();
       DN_Str8 working_dir = DN_Str8FromStr8Arena(args.working_dir, &scratch.arena);
       if (chdir(working_dir.data) == -1) {
         result.os_error_code = errno;
-        DN_ErrSinkAppendF(
-            error,
-            result.os_error_code,
-            "Failed to create argument values from command line '%.*s': %s",
-            DN_Str8PrintFmt(cmd_rendered),
-            strerror(result.os_error_code));
-        return result;
+        DN_ErrSinkAppendF( error, result.os_error_code, "Failed to create argument values from command line '%.*s': %s", DN_Str8PrintFmt(cmd_rendered), strerror(result.os_error_code));
+        if (prev_working_dir) {
+          if (result.os_error_code == 0)
+            chdir(prev_working_dir);
+          free(prev_working_dir);
+        }
+        goto cleanup;
       }
     }
 
@@ -1017,38 +999,48 @@ DN_API DN_OSExecAsyncHandle DN_OS_ExecAsync(DN_Str8Slice   cmd_line,
     // binary to execute is guaranteed to be null-terminated.
     if (execvp(argv[0], argv) < 0) {
       result.os_error_code = errno;
-      DN_ErrSinkAppendF(
-          error,
-          result.os_error_code,
-          "Failed to execute command'%.*s': %s",
-          DN_Str8PrintFmt(cmd_rendered),
-          strerror(result.os_error_code));
-      return result;
+      DN_ErrSinkAppendF( error, result.os_error_code, "Failed to execute command'%.*s': %s", DN_Str8PrintFmt(cmd_rendered), strerror(result.os_error_code));
+      if (prev_working_dir) {
+        if (result.os_error_code == 0)
+          chdir(prev_working_dir);
+        free(prev_working_dir);
+      }
+      goto cleanup;
     }
   }
 
   DN_Assert(result.os_error_code == 0);
-  DN_Memcpy(&result.stdout_read,
-            &stdout_pipe[DN_OSPipeType__Read],
-            sizeof(stdout_pipe[DN_OSPipeType__Read]));
-  DN_Memcpy(&result.stdout_write,
-            &stdout_pipe[DN_OSPipeType__Write],
-            sizeof(stdout_pipe[DN_OSPipeType__Write]));
+  DN_Memcpy(&result.stdout_read, &stdout_pipe[DN_OsPipeType__Read], sizeof(stdout_pipe[DN_OsPipeType__Read]));
+  DN_Memcpy(&result.stdout_write, &stdout_pipe[DN_OsPipeType__Write], sizeof(stdout_pipe[DN_OsPipeType__Write]));
 
-  if (DN_BitIsSet(args.flags, DN_OSExecFlags_SaveStderr) && DN_BitIsNotSet(args.flags, DN_OSExecFlags_MergeStderrToStdout)) {
-    DN_Memcpy(&result.stderr_read,
-              &stderr_pipe[DN_OSPipeType__Read],
-              sizeof(stderr_pipe[DN_OSPipeType__Read]));
-    DN_Memcpy(&result.stderr_write,
-              &stderr_pipe[DN_OSPipeType__Write],
-              sizeof(stderr_pipe[DN_OSPipeType__Write]));
+  if (DN_BitIsSet(args.flags, DN_OsExecFlags_SaveStderr) && !merge_stderr) {
+    DN_Memcpy(&result.stderr_read, &stderr_pipe[DN_OsPipeType__Read], sizeof(stderr_pipe[DN_OsPipeType__Read]));
+    DN_Memcpy(&result.stderr_write, &stderr_pipe[DN_OsPipeType__Write], sizeof(stderr_pipe[DN_OsPipeType__Write]));
   }
-  result.exec_flags = args.flags;
+  result.exec_flags = merge_stderr ? args.flags : (args.flags & ~DN_OsExecFlags_MergeStderrToStdout);
   DN_Memcpy(&result.process, &child_pid, sizeof(child_pid));
+
+cleanup:
+  // NOTE: The child must never return into the caller's code. Every path that reaches cleanup in
+  // the child is a failure (dup2/chdir/argv setup/execvp), so terminate immediately.
+  if (child_pid == 0)
+    _Exit(127);
+
+  if (result.os_error_code || result.exit_code) {
+    if (stdout_pipe_created) {
+      close(stdout_pipe[DN_OsPipeType__Read]);
+      close(stdout_pipe[DN_OsPipeType__Write]);
+    }
+    if (stderr_pipe_created) {
+      close(stderr_pipe[DN_OsPipeType__Read]);
+      close(stderr_pipe[DN_OsPipeType__Write]);
+    }
+  }
+  DN_TcScratchEnd(&scratch);
   return result;
 }
 
-DN_API DN_OSExecResult DN_OS_ExecPump(DN_OSExecAsyncHandle handle,
+DN_API DN_OsExecResult DN_Os_ExecPump(DN_OsExecAsyncHandle handle,
                                       char                *stdout_buffer,
                                       size_t              *stdout_size,
                                       char                *stderr_buffer,
@@ -1057,48 +1049,48 @@ DN_API DN_OSExecResult DN_OS_ExecPump(DN_OSExecAsyncHandle handle,
                                       DN_ErrSink          *err)
 {
   DN_AssertInvalidCodePath;
-  DN_OSExecResult result = {};
+  DN_OsExecResult result = DN_ZeroInit;
   return result;
 }
 
-static DN_OSPosixSyncPrimitive *DN_OS_PosixU64ToSyncPrimitive_(DN_U64 u64)
+static DN_OsPosixSyncPrimitive *DN_Os_PosixU64ToSyncPrimitive_(DN_U64 u64)
 {
-  DN_OSPosixSyncPrimitive *result = nullptr;
+  DN_OsPosixSyncPrimitive *result = NULL;
   DN_Memcpy(&result, &u64, sizeof(result));
   return result;
 }
 
-static DN_U64 DN_OS_PosixSyncPrimitiveToU64(DN_OSPosixSyncPrimitive *primitive)
+static DN_U64 DN_Os_PosixSyncPrimitiveToU64(DN_OsPosixSyncPrimitive *primitive)
 {
   DN_U64 result = 0;
-  static_assert(sizeof(result) >= sizeof(primitive), "Pointer size mis-match");
+  DN_StaticAssert(sizeof(result) >= sizeof(primitive)); // Pointer size mis-match
   DN_Memcpy(&result, &primitive, sizeof(result));
   return result;
 }
 
-static DN_OSPosixSyncPrimitive *DN_POSIX_AllocSyncPrimitive_()
+static DN_OsPosixSyncPrimitive *DN_POSIX_AllocSyncPrimitive_()
 {
-  DN_OSPosixCore          *posix  = DN_OS_PosixGetCore();
-  DN_OSPosixSyncPrimitive *result = nullptr;
+  DN_OsPosixCore          *posix  = DN_Os_PosixGetCore();
+  DN_OsPosixSyncPrimitive *result = NULL;
   pthread_mutex_lock(&posix->sync_primitive_free_list_mutex);
   {
     if (posix->sync_primitive_free_list) {
       result                          = posix->sync_primitive_free_list;
       posix->sync_primitive_free_list = posix->sync_primitive_free_list->next;
-      result->next                    = nullptr;
+      result->next                    = NULL;
     } else {
-      DN_OSCore *os = &g_dn_->os;
-      result        = DN_ArenaNew(&os->arena, DN_OSPosixSyncPrimitive, DN_ZMem_Yes);
+      DN_OsCore *os = &g_dn_globals.dn->os;
+      result        = DN_ArenaNew(&os->arena, DN_OsPosixSyncPrimitive, DN_ZMem_Yes);
     }
   }
   pthread_mutex_unlock(&posix->sync_primitive_free_list_mutex);
   return result;
 }
 
-static void DN_OS_PosixDeallocSyncPrimitive_(DN_OSPosixSyncPrimitive *primitive)
+static void DN_Os_PosixDeallocSyncPrimitive_(DN_OsPosixSyncPrimitive *primitive)
 {
   if (primitive) {
-    DN_OSPosixCore *posix = DN_OS_PosixGetCore();
+    DN_OsPosixCore *posix = DN_Os_PosixGetCore();
     pthread_mutex_lock(&posix->sync_primitive_free_list_mutex);
     primitive->next                 = posix->sync_primitive_free_list;
     posix->sync_primitive_free_list = primitive;
@@ -1106,35 +1098,35 @@ static void DN_OS_PosixDeallocSyncPrimitive_(DN_OSPosixSyncPrimitive *primitive)
   }
 }
 
-// NOTE: DN_OSSemaphore
-DN_API DN_OSSemaphore DN_OS_SemaphoreInit(DN_U32 initial_count)
+// NOTE: DN_OsSemaphore
+DN_API DN_OsSemaphore DN_Os_SemaphoreInit(DN_U32 initial_count)
 {
-  DN_OSSemaphore         result    = {};
-  DN_OSPosixSyncPrimitive *primitive = DN_POSIX_AllocSyncPrimitive_();
+  DN_OsSemaphore         result    = DN_ZeroInit;
+  DN_OsPosixSyncPrimitive *primitive = DN_POSIX_AllocSyncPrimitive_();
   if (primitive) {
     int pshared = 0; // Share the semaphore across all threads in the process
     if (sem_init(&primitive->sem, pshared, initial_count) == 0)
-      result.handle = DN_OS_PosixSyncPrimitiveToU64(primitive);
+      result.handle = DN_Os_PosixSyncPrimitiveToU64(primitive);
     else
-      DN_OS_PosixDeallocSyncPrimitive_(primitive);
+      DN_Os_PosixDeallocSyncPrimitive_(primitive);
   }
   return result;
 }
 
-DN_API void DN_OS_SemaphoreDeinit(DN_OSSemaphore *semaphore)
+DN_API void DN_Os_SemaphoreDeinit(DN_OsSemaphore *semaphore)
 {
   if (semaphore && semaphore->handle != 0) {
-    DN_OSPosixSyncPrimitive *primitive = DN_OS_PosixU64ToSyncPrimitive_(semaphore->handle);
+    DN_OsPosixSyncPrimitive *primitive = DN_Os_PosixU64ToSyncPrimitive_(semaphore->handle);
     sem_destroy(&primitive->sem);
-    DN_OS_PosixDeallocSyncPrimitive_(primitive);
-    *semaphore = {};
+    DN_Os_PosixDeallocSyncPrimitive_(primitive);
+    *semaphore = DN_Literal(DN_OsSemaphore)DN_ZeroInit;
   }
 }
 
-DN_API void DN_OS_SemaphoreIncrement(DN_OSSemaphore *semaphore, DN_U32 amount)
+DN_API void DN_Os_SemaphoreIncrement(DN_OsSemaphore *semaphore, DN_U32 amount)
 {
   if (semaphore && semaphore->handle != 0) {
-    DN_OSPosixSyncPrimitive *primitive = DN_OS_PosixU64ToSyncPrimitive_(semaphore->handle);
+    DN_OsPosixSyncPrimitive *primitive = DN_Os_PosixU64ToSyncPrimitive_(semaphore->handle);
     #if defined(DN_OS_WIN32)
     sem_post_multiple(&primitive->sem, amount); // mingw extension
     #else
@@ -1144,193 +1136,193 @@ DN_API void DN_OS_SemaphoreIncrement(DN_OSSemaphore *semaphore, DN_U32 amount)
   }
 }
 
-DN_API DN_OSSemaphoreWaitResult DN_OS_SemaphoreWait(DN_OSSemaphore *semaphore,
+DN_API DN_OsSemaphoreWaitResult DN_Os_SemaphoreWait(DN_OsSemaphore *semaphore,
                                                     DN_U32          timeout_ms)
 {
-  DN_OSSemaphoreWaitResult result = {};
+  DN_OsSemaphoreWaitResult result = DN_ZeroInit;
   if (!semaphore || semaphore->handle == 0)
     return result;
 
-  DN_OSPosixSyncPrimitive *primitive = DN_OS_PosixU64ToSyncPrimitive_(semaphore->handle);
-  if (timeout_ms == DN_OS_SEMAPHORE_INFINITE_TIMEOUT) {
+  DN_OsPosixSyncPrimitive *primitive = DN_Os_PosixU64ToSyncPrimitive_(semaphore->handle);
+  if (timeout_ms == DN_Os_SEMAPHORE_INFINITE_TIMEOUT) {
     int wait_result = 0;
     do {
       wait_result = sem_wait(&primitive->sem);
     } while (wait_result == -1 && errno == EINTR);
 
     if (wait_result == 0)
-      result = DN_OSSemaphoreWaitResult_Success;
+      result = DN_OsSemaphoreWaitResult_Success;
   } else {
-    DN_U64 now_ms    = DN_OS_DateUnixTimeMs();
+    DN_U64 now_ms    = DN_Os_DateUnixTimeMs();
     DN_U64 end_ts_ms = now_ms + timeout_ms;
 
-    struct timespec abs_timeout = {};
-    abs_timeout.tv_sec          = end_ts_ms / 1'000;
-    abs_timeout.tv_nsec         = 1'000'000 * (end_ts_ms - (end_ts_ms / 1'000) * 1'000);
+    struct timespec abs_timeout = DN_ZeroInit;
+    abs_timeout.tv_sec          = end_ts_ms / 1000;
+    abs_timeout.tv_nsec         = 1000000 * (end_ts_ms - (end_ts_ms / 1000) * 1000);
     if (sem_timedwait(&primitive->sem, &abs_timeout) == 0)
-      result = DN_OSSemaphoreWaitResult_Success;
+      result = DN_OsSemaphoreWaitResult_Success;
     else if (errno == ETIMEDOUT)
-      result = DN_OSSemaphoreWaitResult_Timeout;
+      result = DN_OsSemaphoreWaitResult_Timeout;
   }
   return result;
 }
 
-DN_API DN_OSBarrier DN_OS_BarrierInit(DN_U32 thread_count)
+DN_API DN_OsBarrier DN_Os_BarrierInit(DN_U32 thread_count)
 {
-  DN_OSPosixSyncPrimitive *primitive = DN_POSIX_AllocSyncPrimitive_();
-  DN_OSBarrier             result    = {};
+  DN_OsPosixSyncPrimitive *primitive = DN_POSIX_AllocSyncPrimitive_();
+  DN_OsBarrier             result    = DN_ZeroInit;
   if (primitive) {
     int init_result = pthread_barrier_init(&primitive->barrier, /*attr*/ NULL, thread_count);
     if (init_result == 0) {
-      result.handle = DN_OS_PosixSyncPrimitiveToU64(primitive);
+      result.handle = DN_Os_PosixSyncPrimitiveToU64(primitive);
     } else {
-      DN_OS_PosixDeallocSyncPrimitive_(primitive);
+      DN_Os_PosixDeallocSyncPrimitive_(primitive);
     }
   }
   return result;
 }
 
-DN_API void DN_OS_BarrierDeinit(DN_OSBarrier *barrier)
+DN_API void DN_Os_BarrierDeinit(DN_OsBarrier *barrier)
 {
   if (barrier && barrier->handle != 0) {
-    DN_OSPosixSyncPrimitive *primitive = DN_OS_PosixU64ToSyncPrimitive_(barrier->handle);
+    DN_OsPosixSyncPrimitive *primitive = DN_Os_PosixU64ToSyncPrimitive_(barrier->handle);
     int del_result = pthread_barrier_destroy(&primitive->barrier);
     DN_Assert(del_result == 0);
-    DN_OS_PosixDeallocSyncPrimitive_(primitive);
+    DN_Os_PosixDeallocSyncPrimitive_(primitive);
   }
 }
 
-DN_API void DN_OS_BarrierWait(DN_OSBarrier *barrier)
+DN_API void DN_Os_BarrierWait(DN_OsBarrier *barrier)
 {
   if (barrier && barrier->handle != 0) {
-    DN_OSPosixSyncPrimitive *primitive = DN_OS_PosixU64ToSyncPrimitive_(barrier->handle);
+    DN_OsPosixSyncPrimitive *primitive = DN_Os_PosixU64ToSyncPrimitive_(barrier->handle);
     pthread_barrier_wait(&primitive->barrier);
   }
 }
 
-// NOTE: DN_OSMutex
-DN_API DN_OSMutex DN_OS_MutexInit()
+// NOTE: DN_OsMutex
+DN_API DN_OsMutex DN_Os_MutexInit()
 {
-  DN_OSPosixSyncPrimitive *primitive = DN_POSIX_AllocSyncPrimitive_();
-  DN_OSMutex               result    = {};
+  DN_OsPosixSyncPrimitive *primitive = DN_POSIX_AllocSyncPrimitive_();
+  DN_OsMutex               result    = DN_ZeroInit;
   if (primitive) {
-    if (pthread_mutex_init(&primitive->mutex, nullptr) == 0)
-      result.handle = DN_OS_PosixSyncPrimitiveToU64(primitive);
+    if (pthread_mutex_init(&primitive->mutex, NULL) == 0)
+      result.handle = DN_Os_PosixSyncPrimitiveToU64(primitive);
     else
-      DN_OS_PosixDeallocSyncPrimitive_(primitive);
+      DN_Os_PosixDeallocSyncPrimitive_(primitive);
   }
   return result;
 }
 
-DN_API void DN_OS_MutexDeinit(DN_OSMutex *mutex)
+DN_API void DN_Os_MutexDeinit(DN_OsMutex *mutex)
 {
   if (mutex && mutex->handle != 0) {
-    DN_OSPosixSyncPrimitive *primitive = DN_OS_PosixU64ToSyncPrimitive_(mutex->handle);
+    DN_OsPosixSyncPrimitive *primitive = DN_Os_PosixU64ToSyncPrimitive_(mutex->handle);
     pthread_mutex_destroy(&primitive->mutex);
-    DN_OS_PosixDeallocSyncPrimitive_(primitive);
-    *mutex = {};
+    DN_Os_PosixDeallocSyncPrimitive_(primitive);
+    *mutex = DN_Literal(DN_OsMutex)DN_ZeroInit;
   }
 }
 
-DN_API void DN_OS_MutexLock(DN_OSMutex *mutex)
+DN_API void DN_Os_MutexLock(DN_OsMutex *mutex)
 {
   if (mutex && mutex->handle != 0) {
-    DN_OSPosixSyncPrimitive *primitive = DN_OS_PosixU64ToSyncPrimitive_(mutex->handle);
+    DN_OsPosixSyncPrimitive *primitive = DN_Os_PosixU64ToSyncPrimitive_(mutex->handle);
     pthread_mutex_lock(&primitive->mutex);
   }
 }
 
-DN_API void DN_OS_MutexUnlock(DN_OSMutex *mutex)
+DN_API void DN_Os_MutexUnlock(DN_OsMutex *mutex)
 {
   if (mutex && mutex->handle != 0) {
-    DN_OSPosixSyncPrimitive *primitive = DN_OS_PosixU64ToSyncPrimitive_(mutex->handle);
+    DN_OsPosixSyncPrimitive *primitive = DN_Os_PosixU64ToSyncPrimitive_(mutex->handle);
     pthread_mutex_unlock(&primitive->mutex);
   }
 }
 
-DN_API DN_OSConditionVariable DN_OS_ConditionVariableInit()
+DN_API DN_OsConditionVariable DN_Os_ConditionVariableInit()
 {
-  DN_OSPosixSyncPrimitive *primitive = DN_POSIX_AllocSyncPrimitive_();
-  DN_OSConditionVariable result    = {};
+  DN_OsPosixSyncPrimitive *primitive = DN_POSIX_AllocSyncPrimitive_();
+  DN_OsConditionVariable result    = DN_ZeroInit;
   if (primitive) {
-    if (pthread_cond_init(&primitive->cv, nullptr) == 0)
-      result.handle = DN_OS_PosixSyncPrimitiveToU64(primitive);
+    if (pthread_cond_init(&primitive->cv, NULL) == 0)
+      result.handle = DN_Os_PosixSyncPrimitiveToU64(primitive);
     else
-      DN_OS_PosixDeallocSyncPrimitive_(primitive);
+      DN_Os_PosixDeallocSyncPrimitive_(primitive);
   }
   return result;
 }
 
-DN_API void DN_OS_ConditionVariableDeinit(DN_OSConditionVariable *cv)
+DN_API void DN_Os_ConditionVariableDeinit(DN_OsConditionVariable *cv)
 {
   if (cv && cv->handle != 0) {
-    DN_OSPosixSyncPrimitive *primitive = DN_OS_PosixU64ToSyncPrimitive_(cv->handle);
+    DN_OsPosixSyncPrimitive *primitive = DN_Os_PosixU64ToSyncPrimitive_(cv->handle);
     pthread_cond_destroy(&primitive->cv);
-    DN_OS_PosixDeallocSyncPrimitive_(primitive);
-    *cv = {};
+    DN_Os_PosixDeallocSyncPrimitive_(primitive);
+    *cv = DN_Literal(DN_OsConditionVariable)DN_ZeroInit;
   }
 }
 
-DN_API bool DN_OS_ConditionVariableWaitUntil(DN_OSConditionVariable *cv, DN_OSMutex *mutex, DN_U64 end_ts_ms)
+DN_API bool DN_Os_ConditionVariableWaitUntil(DN_OsConditionVariable *cv, DN_OsMutex *mutex, DN_U64 end_ts_ms)
 {
   bool result = false;
   if (cv && mutex && mutex->handle != 0 && cv->handle != 0) {
-    DN_OSPosixSyncPrimitive *cv_primitive    = DN_OS_PosixU64ToSyncPrimitive_(cv->handle);
-    DN_OSPosixSyncPrimitive *mutex_primitive = DN_OS_PosixU64ToSyncPrimitive_(mutex->handle);
+    DN_OsPosixSyncPrimitive *cv_primitive    = DN_Os_PosixU64ToSyncPrimitive_(cv->handle);
+    DN_OsPosixSyncPrimitive *mutex_primitive = DN_Os_PosixU64ToSyncPrimitive_(mutex->handle);
 
-    struct timespec time = {};
-    time.tv_sec          = end_ts_ms / 1'000;
-    time.tv_nsec         = 1'000'000 * (end_ts_ms - (end_ts_ms / 1'000) * 1'000);
+    struct timespec time = DN_ZeroInit;
+    time.tv_sec          = end_ts_ms / 1000;
+    time.tv_nsec         = 1000000 * (end_ts_ms - (end_ts_ms / 1000) * 1000);
     int wait_result      = pthread_cond_timedwait(&cv_primitive->cv, &mutex_primitive->mutex, &time);
     result               = (wait_result != ETIMEDOUT);
   }
   return result;
 }
 
-DN_API bool DN_OS_ConditionVariableWait(DN_OSConditionVariable *cv, DN_OSMutex *mutex, DN_U64 sleep_ms)
+DN_API bool DN_Os_ConditionVariableWait(DN_OsConditionVariable *cv, DN_OsMutex *mutex, DN_U64 sleep_ms)
 {
-  DN_U64 end_ts_ms = DN_OS_DateUnixTimeMs() + sleep_ms;
-  bool   result    = DN_OS_ConditionVariableWaitUntil(cv, mutex, end_ts_ms);
+  DN_U64 end_ts_ms = DN_Os_DateUnixTimeMs() + sleep_ms;
+  bool   result    = DN_Os_ConditionVariableWaitUntil(cv, mutex, end_ts_ms);
   return result;
 }
 
-DN_API void DN_OS_ConditionVariableSignal(DN_OSConditionVariable *cv)
+DN_API void DN_Os_ConditionVariableSignal(DN_OsConditionVariable *cv)
 {
   if (cv && cv->handle != 0) {
-    DN_OSPosixSyncPrimitive *primitive = DN_OS_PosixU64ToSyncPrimitive_(cv->handle);
+    DN_OsPosixSyncPrimitive *primitive = DN_Os_PosixU64ToSyncPrimitive_(cv->handle);
     pthread_cond_signal(&primitive->cv);
   }
 }
 
-DN_API void DN_OS_ConditionVariableBroadcast(DN_OSConditionVariable *cv)
+DN_API void DN_Os_ConditionVariableBroadcast(DN_OsConditionVariable *cv)
 {
   if (cv && cv->handle != 0) {
-    DN_OSPosixSyncPrimitive *primitive = DN_OS_PosixU64ToSyncPrimitive_(cv->handle);
+    DN_OsPosixSyncPrimitive *primitive = DN_Os_PosixU64ToSyncPrimitive_(cv->handle);
     pthread_cond_broadcast(&primitive->cv);
   }
 }
 
-DN_API DN_OSWindowMinimise DN_OS_WindowIsMinimised(DN_OSWindow *window)
+DN_API DN_OsWindowMinimise DN_Os_WindowIsMinimised(DN_OsWindow *window)
 {
   (void)window;
   #if defined(DN_PLATFORM_EMSCRIPTEN)
   #else
   DN_AssertInvalidCodePath;
   #endif
-  return DN_OSWindowMinimise_No;
+  return DN_OsWindowMinimise_No;
 }
 
-DN_API DN_OSWindowMaximise DN_OS_WindowIsMaximised(DN_OSWindow *window)
+DN_API DN_OsWindowMaximise DN_Os_WindowIsMaximised(DN_OsWindow *window)
 {
   (void)window;
   #if defined(DN_PLATFORM_EMSCRIPTEN)
   #else
   DN_AssertInvalidCodePath;
   #endif
-  return DN_OSWindowMaximise_No;
+  return DN_OsWindowMaximise_No;
 }
 
-DN_API void DN_OS_WindowSetTitle(DN_OSWindow *window, DN_Str8 title)
+DN_API void DN_Os_WindowSetTitle(DN_OsWindow *window, DN_Str8 title)
 {
   (void)window;
   (void)title;
@@ -1340,7 +1332,7 @@ DN_API void DN_OS_WindowSetTitle(DN_OSWindow *window, DN_Str8 title)
   #endif
 }
 
-DN_API void DN_OS_WindowShow(DN_OSWindow *window, DN_OSWindowShow show)
+DN_API void DN_Os_WindowShow(DN_OsWindow *window, DN_OsWindowShow show)
 {
   (void)window;
   (void)show;
@@ -1350,7 +1342,7 @@ DN_API void DN_OS_WindowShow(DN_OSWindow *window, DN_OSWindowShow show)
   #endif
 }
 
-DN_API void DN_OS_WindowBringToFront(DN_OSWindow *window)
+DN_API void DN_Os_WindowBringToFront(DN_OsWindow *window)
 {
   (void)window;
   #if defined(DN_PLATFORM_EMSCRIPTEN)
@@ -1359,7 +1351,7 @@ DN_API void DN_OS_WindowBringToFront(DN_OSWindow *window)
   #endif
 }
 
-DN_API void DN_OS_WindowFocus(DN_OSWindow *window)
+DN_API void DN_Os_WindowFocus(DN_OsWindow *window)
 {
   (void)window;
   #if defined(DN_PLATFORM_EMSCRIPTEN)
@@ -1368,7 +1360,7 @@ DN_API void DN_OS_WindowFocus(DN_OSWindow *window)
   #endif
 }
 
-DN_API bool DN_OS_WindowIsFocused(DN_OSWindow *window)
+DN_API bool DN_Os_WindowIsFocused(DN_OsWindow *window)
 {
   (void)window;
   #if defined(DN_PLATFORM_EMSCRIPTEN)
@@ -1378,71 +1370,69 @@ DN_API bool DN_OS_WindowIsFocused(DN_OSWindow *window)
   return false;
 }
 
-// NOTE: DN_OSThread
-static void *DN_OS_ThreadFunc_(void *user_context)
+// NOTE: DN_OsThread
+static void *DN_Os_ThreadFunc_(void *user_context)
 {
-  DN_OS_ThreadExecute_(user_context);
-  return nullptr;
+  DN_Os_ThreadExecute_(user_context);
+  return NULL;
 }
 
-DN_API bool DN_OS_ThreadInitLane(DN_OSThread *thread, DN_OSThreadFunc *func, DN_OSThreadLane *lane, DN_OSThreadInitArgs init_args, void *user_context)
+DN_API bool DN_Os_ThreadInitLane(DN_OsThread *thread, DN_OsThreadFunc *func, DN_OsThreadLane *lane, DN_OsThreadInitArgs init_args, void *user_context)
 {
   bool result = false;
   if (!thread)
     return result;
 
-  DN_OS_ThreadPreInit_(thread, func, lane, init_args, user_context);
+  DN_Os_ThreadPreInit_(thread, func, lane, init_args, user_context);
 
   // TODO(doyle): Check if semaphore is valid
   // NOTE: pthread_t is essentially the thread ID. In Windows, the handle and
   // the ID are different things. For pthreads then we just duplicate the
   // thread ID to both variables
-  pthread_t p_thread = {};
-  static_assert(sizeof(p_thread) <= sizeof(thread->handle),
-                "We store the thread handle opaquely in our abstraction, "
-                "there must be enough bytes to store pthread's structure");
-  static_assert(sizeof(p_thread) <= sizeof(thread->thread_id),
-                "We store the thread handle opaquely in our abstraction, "
-                "there must be enough bytes to store pthread's structure");
+  pthread_t p_thread = DN_ZeroInit;
+  DN_StaticAssert(sizeof(p_thread) <= sizeof(thread->handle));
+  // We store the thread handle opaquely in our abstraction, there must be enough bytes to store pthread's structure
+  DN_StaticAssert(sizeof(p_thread) <= sizeof(thread->thread_id));
+  // We store the thread handle opaquely in our abstraction, there must be enough bytes to store pthread's structure
 
-  pthread_attr_t attribs = {};
+  pthread_attr_t attribs = DN_ZeroInit;
   pthread_attr_init(&attribs);
   if (init_args.stack_size)
     pthread_attr_setstacksize(&attribs, init_args.stack_size);
 
-  result = pthread_create(&p_thread, &attribs, DN_OS_ThreadFunc_, thread) == 0;
+  result = pthread_create(&p_thread, &attribs, DN_Os_ThreadFunc_, thread) == 0;
   pthread_attr_destroy(&attribs);
 
   if (result) {
     DN_Memcpy(&thread->handle, &p_thread, sizeof(p_thread));
     DN_Memcpy(&thread->thread_id, &p_thread, sizeof(p_thread));
-    if (thread->flags & DN_OSThreadFlags_Detached) {
+    if (thread->flags & DN_OsThreadFlags_Detached) {
       pthread_detach(p_thread);
-      thread->handle = {};
+      thread->handle = DN_Literal(void *)DN_ZeroInit;
     }
   }
 
-  DN_OS_ThreadPostInit_(thread, result);
+  DN_Os_ThreadPostInit_(thread, result);
   return result;
 }
 
-DN_API bool DN_OS_ThreadJoin(DN_OSThread *thread, DN_U32 timeout_ms, DN_TcDeinitArenas deinit_arenas)
+DN_API bool DN_Os_ThreadJoin(DN_OsThread *thread, DN_U32 timeout_ms, DN_TcDeinitArenas deinit_arenas)
 {
   bool result = true;
   if (thread && thread->handle) {
-    DN_AssertF(DN_BitIsNotSet(thread->flags, DN_OSThreadFlags_Detached),
+    DN_AssertF(DN_BitIsNotSet(thread->flags, DN_OsThreadFlags_Detached),
                "Detached threads should have their handle immediately closed and invalidated so this branch should never hit.");
-    pthread_t thread_id = {};
+    pthread_t thread_id = DN_ZeroInit;
     DN_Memcpy(&thread_id, &thread->thread_id, sizeof(thread_id));
 
-    DN_OSSemaphoreWaitResult wait_result = DN_OS_SemaphoreWait(&thread->join_done_sem, timeout_ms);
-    if (wait_result == DN_OSSemaphoreWaitResult_Success) {
-      void *return_val = {};
+    DN_OsSemaphoreWaitResult wait_result = DN_Os_SemaphoreWait(&thread->join_done_sem, timeout_ms);
+    if (wait_result == DN_OsSemaphoreWaitResult_Success) {
+      void *return_val = DN_ZeroInit;
       pthread_join(thread_id, &return_val);
-      thread->handle    = {};
-      thread->thread_id = {};
+      thread->handle    = DN_Literal(void *)DN_ZeroInit;
+      thread->thread_id = DN_Literal(DN_U64)DN_ZeroInit;
       DN_TcDeinit(&thread->context, deinit_arenas);
-      DN_OS_SemaphoreDeinit(&thread->join_done_sem);
+      DN_Os_SemaphoreDeinit(&thread->join_done_sem);
     } else {
       result = false;
     }
@@ -1450,16 +1440,16 @@ DN_API bool DN_OS_ThreadJoin(DN_OSThread *thread, DN_U32 timeout_ms, DN_TcDeinit
   return result;
 }
 
-DN_API DN_U32 DN_OS_ThreadID()
+DN_API DN_U32 DN_Os_ThreadID()
 {
   pid_t result = gettid();
   DN_Assert(gettid() >= 0);
   return DN_Cast(DN_U32) result;
 }
 
-DN_API void DN_OS_PosixInit(DN_OSPosixCore *posix)
+DN_API void DN_Os_PosixInit(DN_OsPosixCore *posix)
 {
-  int mutex_init = pthread_mutex_init(&posix->sync_primitive_free_list_mutex, nullptr);
+  int mutex_init = pthread_mutex_init(&posix->sync_primitive_free_list_mutex, NULL);
   DN_Assert(mutex_init == 0);
 
   struct timespec ts;
@@ -1470,12 +1460,12 @@ DN_API void DN_OS_PosixInit(DN_OSPosixCore *posix)
   }
 }
 
-DN_API void DN_OS_PosixThreadSetName(DN_Str8 name)
+DN_API void DN_Os_PosixThreadSetName(DN_Str8 name)
 {
 #if defined(DN_PLATFORM_EMSCRIPTEN)
   (void)name;
 #else
-  DN_TcScratch scratch = DN_TcScratchBeginArena(nullptr, 0);
+  DN_TcScratch scratch = DN_TcScratchBeginArena(NULL, 0);
   DN_Str8      copy    = DN_Str8FromStr8Arena(name, &scratch.arena);
   pthread_t    thread  = pthread_self();
   pthread_setname_np(thread, (char *)copy.data);
@@ -1483,9 +1473,9 @@ DN_API void DN_OS_PosixThreadSetName(DN_Str8 name)
 #endif
 }
 
-DN_API DN_OSPosixProcSelfStatus DN_OS_PosixProcSelfStatus()
+DN_API DN_OsPosixProcSelfStatus DN_Os_PosixProcSelfStatus()
 {
-  DN_OSPosixProcSelfStatus result = {};
+  DN_OsPosixProcSelfStatus result = DN_ZeroInit;
 
   // NOTE: Example
   //
@@ -1496,14 +1486,14 @@ DN_API DN_OSPosixProcSelfStatus DN_OS_PosixProcSelfStatus()
   //  ...
   //
   // VmSize is the total virtual memory used
-  DN_OSFile    file = DN_OS_FileOpen(DN_Str8Lit("/proc/self/status"), DN_OSFileOpen_OpenIfExist, DN_OSFileAccess_Read, nullptr);
+  DN_OsFile    file = DN_Os_FileOpen(DN_Str8Lit("/proc/self/status"), DN_OsFileOpen_OpenIfExist, DN_OsFileAccess_Read, NULL);
 
   if (!file.error) {
-    DN_TcScratch   scratch = DN_TcScratchBeginArena(nullptr, 0);
+    DN_TcScratch   scratch = DN_TcScratchBeginArena(NULL, 0);
     char           buf[256];
     DN_Str8Builder builder = DN_Str8BuilderFromArena(&scratch.arena);
     for (;;) {
-      DN_OSFileRead read = DN_OS_FileRead(&file, buf, sizeof(buf), nullptr);
+      DN_OsFileRead read = DN_Os_FileRead(&file, buf, sizeof(buf), NULL);
       if (!read.success || read.bytes_read == 0)
         break;
       DN_Str8BuilderAppendF(&builder, "%.*s", DN_Cast(int)read.bytes_read, buf);
@@ -1545,6 +1535,6 @@ DN_API DN_OSPosixProcSelfStatus DN_OS_PosixProcSelfStatus()
     }
     DN_TcScratchEnd(&scratch);
   }
-  DN_OS_FileClose(&file);
+  DN_Os_FileClose(&file);
   return result;
 }

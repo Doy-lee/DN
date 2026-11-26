@@ -2,6 +2,7 @@
 #define DN_JSON_BUILDER_H
 
 #include <stdarg.h>
+#include <stdint.h>
 
 #if !defined(__cplusplus)
   #include <stdbool.h>
@@ -63,6 +64,14 @@ DN_JSBResult  DN_JSB_ValueStringF     (DN_JSBBuilder *builder, char *buf, size_t
 DN_JSBResult  DN_JSB_ValueBool        (DN_JSBBuilder *builder, char *buf, size_t buf_size, bool flag);
 DN_JSBResult  DN_JSB_ValueNull        (DN_JSBBuilder *builder, char *buf, size_t buf_size);
 DN_JSBResult  DN_JSB_ValueNumber      (DN_JSBBuilder *builder, char *buf, size_t buf_size, double number);
+DN_JSBResult  DN_JSB_ValueU8          (DN_JSBBuilder *builder, char *buf, size_t buf_size, uint8_t value);
+DN_JSBResult  DN_JSB_ValueU16         (DN_JSBBuilder *builder, char *buf, size_t buf_size, uint16_t value);
+DN_JSBResult  DN_JSB_ValueU32         (DN_JSBBuilder *builder, char *buf, size_t buf_size, uint32_t value);
+DN_JSBResult  DN_JSB_ValueU64         (DN_JSBBuilder *builder, char *buf, size_t buf_size, uint64_t value);
+DN_JSBResult  DN_JSB_ValueI8          (DN_JSBBuilder *builder, char *buf, size_t buf_size, int8_t value);
+DN_JSBResult  DN_JSB_ValueI16         (DN_JSBBuilder *builder, char *buf, size_t buf_size, int16_t value);
+DN_JSBResult  DN_JSB_ValueI32         (DN_JSBBuilder *builder, char *buf, size_t buf_size, int32_t value);
+DN_JSBResult  DN_JSB_ValueI64         (DN_JSBBuilder *builder, char *buf, size_t buf_size, int64_t value);
 
 DN_JSBDepth * DN_JSB_PeekDepth_       (DN_JSBBuilder *builder, size_t offset);
 bool          DN_JSB_PushDepth_       (DN_JSBBuilder *builder, DN_JSBDepthType type);

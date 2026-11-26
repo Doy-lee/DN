@@ -31,7 +31,7 @@ int main(int, char**)
   DN_TestCore sha3_test = DN_SHA3_TestSuite(arena);
   DN_Str8     dn_str8   = DN_Str8FromTestCore(&dn_test, arena, DN_Str8FromTestCoreFlags_Colour);
   DN_Str8     sha3_str8 = DN_Str8FromTestCore(&sha3_test, arena, DN_Str8FromTestCoreFlags_Colour);
-  DN_OS_PrintOutF("%.*s\n%.*s", DN_Str8PrintFmt(dn_str8), DN_Str8PrintFmt(sha3_str8));
+  DN_Os_PrintOutF("%.*s\n%.*s", DN_Str8PrintFmt(dn_str8), DN_Str8PrintFmt(sha3_str8));
   return 0;
 }
 DN_MSVC_WARNING_POP
